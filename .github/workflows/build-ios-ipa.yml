@@ -1,0 +1,141 @@
+name: Build iOS IPA
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-ios-ipa:
+    name: Build Unsigned RevolutBudget.ipa
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type-check and build web bundle
+        run: npm run build
+
+      - name: Generate native iOS project with Capacitor
+        run: |
+          if [ ! -d "ios" ]; then
+            npx cap add ios
+          fi
+          npx cap sync ios
+
+      - name: Configure iOS app icon and Info.plist
+        run: |
+          # Install 1024x1024 App Icon if present
+          if [ -f "resources/icon.png" ]; then
+            ICON_DIR="ios/App/App/Assets.xcassets/AppIcon.appiconset"
+            mkdir -p "$ICON_DIR"
+            cp resources/icon.png "$ICON_DIR/AppIcon-512@2x.png"
+            cat > "$ICON_DIR/Contents.json" << 'EOF'
+          {
+            "images": [
+              {
+                "filename": "AppIcon-512@2x.png",
+                "idiom": "universal",
+                "platform": "ios",
+                "size": "1024x1024"
+              }
+            ],
+            "info": {
+              "author": "xcode",
+              "version": 1
+            }
+          }
+          EOF
+          fi
+
+          # Configure Info.plist for dark Revolut status bar & LAN partner pairing
+          PLIST="ios/App/App/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName Revolut Budget" "$PLIST" 2>/dev/null || \
+            /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string Revolut Budget" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :UIStatusBarStyle UIStatusBarStyleLightContent" "$PLIST" 2>/dev/null || \
+            /usr/libexec/PlistBuddy -c "Add :UIStatusBarStyle string UIStatusBarStyleLightContent" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :UIViewControllerBasedStatusBarAppearance false" "$PLIST" 2>/dev/null || \
+            /usr/libexec/PlistBuddy -c "Add :UIViewControllerBasedStatusBarAppearance bool false" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string Sync household budget in real time with your partner on the same Wi-Fi network." "$PLIST" 2>/dev/null || true
+
+      - name: Build unsigned iOS Release app with Xcode
+        run: |
+          if [ -d "ios/App/App.xcworkspace" ]; then
+            echo "Building via CocoaPods workspace..."
+            xcodebuild \
+              -workspace ios/App/App.xcworkspace \
+              -scheme App \
+              -sdk iphoneos \
+              -configuration Release \
+              -derivedDataPath "$PWD/derived_data" \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY="" \
+              DEVELOPMENT_TEAM="" \
+              build
+          else
+            echo "Building via Swift Package Manager project..."
+            xcodebuild \
+              -project ios/App/App.xcodeproj \
+              -scheme App \
+              -sdk iphoneos \
+              -configuration Release \
+              -derivedDataPath "$PWD/derived_data" \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY="" \
+              DEVELOPMENT_TEAM="" \
+              build
+          fi
+
+      - name: Package Payload into RevolutBudget.ipa
+        run: |
+          APP_PATH=$(find "$PWD/derived_data/Build/Products" -maxdepth 3 -name "App.app" -type d | head -n 1)
+          if [ -z "$APP_PATH" ]; then
+            echo "ERROR: App.app not found after xcodebuild!"
+            exit 1
+          fi
+          echo "Found built app at: $APP_PATH"
+          rm -rf Payload RevolutBudget.ipa
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          zip -qry RevolutBudget.ipa Payload
+          ls -lh RevolutBudget.ipa
+
+      - name: Upload RevolutBudget.ipa as Workflow Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RevolutBudget-iOS-IPA
+          path: RevolutBudget.ipa
+          retention-days: 90
+
+      - name: Publish RevolutBudget.ipa to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ipa-latest
+          name: Revolut Budget iOS IPA (Latest)
+          body: |
+            Automated unsigned iOS `.ipa` build of **Revolut Budget OS** (Build #${{ github.run_number }}).
+
+            ### How to install on iPhone
+            - **Sideloadly (Windows/Mac):** Download `RevolutBudget.ipa`, connect your iPhone via USB, drag into Sideloadly, and sign with your free Apple ID.
+            - **AltStore / SideStore:** Download `RevolutBudget.ipa` directly on your iPhone and open in AltStore / SideStore.
+            - **TrollStore:** Install directly with no signing needed.
+          files: RevolutBudget.ipa
+          make_latest: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

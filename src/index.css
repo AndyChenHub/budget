@@ -1,0 +1,76 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, sans-serif;
+    background-color: #000000;
+    color: #ffffff;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overscroll-behavior-y: none;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Signature Revolut electric royal-blue to obsidian vertical hero gradient (Screen 3) */
+.revolut-home-bg {
+  background: radial-gradient(120% 62% at 50% -8%, #3478ff 0%, #1d4ed8 32%, #0c1f7a 58%, #040714 82%, #000000 100%);
+}
+
+/* Deep royal-indigo metallic showcase background (Screen 2) */
+.revolut-card-bg {
+  background: radial-gradient(95% 58% at 50% 18%, #1a359e 0%, #0b1648 48%, #03050d 82%, #000000 100%);
+}
+
+/* Brushed metallic card sheen */
+.revolut-metal-sheen {
+  background-image: linear-gradient(
+    125deg,
+    rgba(255, 255, 255, 0.24) 0%,
+    rgba(255, 255, 255, 0.04) 36%,
+    rgba(255, 255, 255, 0.14) 55%,
+    rgba(0, 0, 0, 0.18) 100%
+  );
+}
+
+/* Subtle frosted glass cards */
+.revolut-glass {
+  background: rgba(24, 28, 44, 0.62);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.revolut-dock {
+  background: rgba(12, 14, 22, 0.88);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  padding-bottom: max(1rem, env(safe-area-inset-bottom));
+}
+
+.safe-top {
+  padding-top: max(1rem, env(safe-area-inset-top));
+}
+
+@keyframes caretBlink {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0; }
+}
+
+.revolut-caret {
+  animation: caretBlink 1s infinite;
+}
+
+/* Hide scrollbars cleanly inside horizontal pills & phone frames */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}

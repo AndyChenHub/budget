@@ -1,0 +1,10 @@
+{
+  "name": "Revolut Budget OS",
+  "short_name": "RevBudget",
+  "description": "Shared household & personal budgeting app with Revolut UI/UX and live Google Sheets backend",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#000000",
+  "theme_color": "#163FE0",
+  "orientation": "portrait"
+}

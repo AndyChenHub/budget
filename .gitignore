@@ -1,0 +1,12 @@
+node_modules/
+dist/
+ios/
+Payload/
+derived_data/
+*.ipa
+.env
+server/data/store.json
+server/data/config.json
+tests/screenshots/
+*.log
+
