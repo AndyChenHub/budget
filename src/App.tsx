@@ -35,6 +35,20 @@ import { AddExpenditureModal } from './components/AddExpenditureModal';
 import { SetLimitModal } from './components/SetLimitModal';
 import { PairPhoneModal } from './components/PairPhoneModal';
 import { ExpendituresLedgerModal } from './components/ExpendituresLedgerModal';
+import { SetupScreen } from './components/SetupScreen';
+
+const SETUP_DONE_KEY = 'revolut_budget_setup_done_v1';
+
+function resolveInitialSetupOpen(): boolean {
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('setup') === '1') return true;
+  // QR-paired partner phones jump straight into the live synced app!
+  if (params.get('member')) {
+    localStorage.setItem(SETUP_DONE_KEY, '1');
+    return false;
+  }
+  return localStorage.getItem(SETUP_DONE_KEY) !== '1';
+}
 
 function resolveInitialMember(): string {
   const params = new URLSearchParams(window.location.search);
@@ -73,6 +87,7 @@ export function App() {
 
   const [showPairModal, setShowPairModal] = useState(false);
   const [showLedger, setShowLedger] = useState(false);
+  const [showSetup, setShowSetup] = useState<boolean>(resolveInitialSetupOpen);
 
   const viewportRef = useRef<HTMLDivElement>(null);
 
@@ -313,6 +328,7 @@ export function App() {
               onSync={handleSyncSheets}
               onConnectWebApp={handleConnectWebApp}
               onUpdateSettings={handleUpdateSettings}
+              onOpenSetup={() => setShowSetup(true)}
             />
           )}
         </div>
@@ -456,10 +472,10 @@ export function App() {
                 <FileSpreadsheet size={14} /> Open Sheet <ExternalLink size={12} />
               </a>
               <button
-                onClick={() => setActiveTab('sheets')}
+                onClick={() => setShowSetup(true)}
                 className="flex items-center justify-center gap-1.5 rounded-full bg-white/10 py-2.5 text-xs font-semibold text-white transition hover:bg-white/18"
               >
-                <RefreshCw size={13} /> Sheet Setup
+                <RefreshCw size={13} /> Run Setup
               </button>
             </div>
           </div>
@@ -543,6 +559,25 @@ export function App() {
           state={state}
           onClose={() => setShowLedger(false)}
           onEditExpenditure={(exp) => setExpModal({ open: true, editing: exp })}
+        />
+      )}
+
+      {showSetup && (
+        <SetupScreen
+          state={state}
+          activeMember={activeMember}
+          onComplete={(selectedMember) => {
+            localStorage.setItem(SETUP_DONE_KEY, '1');
+            handleSelectLocalMember(selectedMember);
+            setShowSetup(false);
+          }}
+          onUpdateMember={handleUpdateMember}
+          onUpdateSettings={handleUpdateSettings}
+          onSaveOverallLimit={(limit) =>
+            saveBudgetLimit('__OVERALL__', limit).then((next) => setState(next))
+          }
+          onCreateCategory={handleCreateCategory}
+          onConnectWebApp={handleConnectWebApp}
         />
       )}
     </div>

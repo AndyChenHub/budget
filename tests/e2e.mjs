@@ -27,6 +27,42 @@ async function run() {
   const failedRequests = [];
 
   try {
+    // 0. Validate First-Launch 4-Step Guided Setup Screen on fresh mobile device!
+    const ctxSetup = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true });
+    const setupPage = await ctxSetup.newPage();
+    setupPage.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(`[Setup] ${msg.text()}`);
+    });
+    setupPage.on('pageerror', (err) => pageErrors.push(`[Setup] ${err.message}`));
+    setupPage.on('response', (res) => {
+      if (res.status() >= 400) failedRequests.push(`[Setup ${res.status()}] ${res.url()}`);
+    });
+
+    await setupPage.goto(BASE_URL, { waitUntil: 'networkidle' });
+    await setupPage.waitForSelector("text=Who's sharing this budget?");
+    await setupPage.screenshot({ path: path.join(SHOTS_DIR, 'v5-setup-01-people.png') });
+    await setupPage.getByRole('button', { name: /Continue/ }).click();
+
+    await setupPage.waitForSelector('text=Set your monthly budget');
+    await setupPage.getByRole('button', { name: '$4,800', exact: true }).click();
+    await setupPage.screenshot({ path: path.join(SHOTS_DIR, 'v5-setup-02-budget.png') });
+    await setupPage.getByRole('button', { name: /Continue/ }).click();
+
+    await setupPage.waitForSelector('text=Your spending groups');
+    await setupPage.getByText('Mortgage', { exact: true }).last().waitFor({ state: 'visible' });
+    await setupPage.screenshot({ path: path.join(SHOTS_DIR, 'v5-setup-03-categories.png') });
+    await setupPage.getByRole('button', { name: /Continue/ }).click();
+
+    await setupPage.waitForSelector('text=Connect Sheet & Partner');
+    const setupQr = await setupPage.locator('img[alt="Setup partner QR code"]').getAttribute('src');
+    assert(setupQr && setupQr.startsWith('data:image/png;base64,'), 'Setup Step 4 QR must render');
+    await setupPage.screenshot({ path: path.join(SHOTS_DIR, 'v5-setup-04-connect.png') });
+    await setupPage.getByRole('button', { name: /Start Budgeting/ }).click();
+
+    await setupPage.waitForSelector('text=Spent ·');
+    await ctxSetup.close();
+    console.log('✓ 0. First-launch 4-step Revolut Setup Screen validated end-to-end (Steps 1→4 + QR + finish)');
+
     // 1. Desktop Phone 1 (Alex)
     const ctx1 = await browser.newContext({ viewport: { width: 1360, height: 900 } });
     const phone1 = await ctx1.newPage();

@@ -20,6 +20,7 @@ interface SheetsHubScreenProps {
   onSync: () => Promise<void>;
   onConnectWebApp: (url: string) => Promise<void>;
   onUpdateSettings: (updates: Record<string, string | number>) => Promise<void>;
+  onOpenSetup: () => void;
 }
 
 const CURRENCIES = [
@@ -35,6 +36,7 @@ export const SheetsHubScreen: React.FC<SheetsHubScreenProps> = ({
   onSync,
   onConnectWebApp,
   onUpdateSettings,
+  onOpenSetup,
 }) => {
   const [webAppUrl, setWebAppUrl] = useState(state.connection.webAppUrl || '');
   const [scriptCode, setScriptCode] = useState('');
@@ -453,6 +455,13 @@ export const SheetsHubScreen: React.FC<SheetsHubScreenProps> = ({
               ))}
             </div>
           </div>
+
+          <button
+            onClick={onOpenSetup}
+            className="w-full rounded-full bg-white/10 py-3 text-xs font-bold text-white transition hover:bg-white/18"
+          >
+            Run Guided Setup Wizard
+          </button>
         </div>
       </div>
     </div>
