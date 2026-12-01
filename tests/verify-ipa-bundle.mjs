@@ -157,13 +157,22 @@ async function run() {
     await page.locator('button').filter({ has: page.locator('svg.lucide-x') }).first().click();
     console.log('✓ 4. Native iOS Pair modal (revolutbudget://pair + paste-to-pair) verified');
 
-    // 5. Verify Sheets tab Copy Code.gs copies REAL bundled Apps Script (not placeholder!)
+    // 5. Verify Sheets tab Copy Code.gs AND GitHub App Updates card (Download .ipa + SideStore/AltStore Feed!)
     await page.locator('nav').getByRole('button', { name: 'Sheets', exact: true }).click();
     await page.waitForSelector('text=Copy Code.gs');
     await page.getByRole('button', { name: /Copy Code\.gs/ }).click();
     const clip = await page.evaluate(() => navigator.clipboard.readText());
     assert(clip.includes('function doPost(e)') && clip.includes('person1Share'), 'Bundled Code.gs must contain full Apps Script with Beem splits!');
-    console.log(`✓ 5. Bundled Code.gs verified inside standalone IPA (${clip.length} chars, includes Beem split sync)`);
+
+    await page.waitForSelector('text=App Updates (GitHub)');
+    await page.waitForSelector('text=Download Latest .ipa from GitHub');
+    await page.waitForSelector('text=SideStore Feed');
+    await page.waitForSelector('text=AltStore Feed');
+    await page.getByRole('button', { name: 'Check GitHub', exact: true }).click();
+    await page.waitForSelector('text=GitHub (AndyChenHub/budget)', { timeout: 15000 });
+    await page.getByText('App Updates (GitHub)').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: path.resolve('tests/screenshots/v7-github-updates-ios.png') });
+    console.log(`✓ 5. Bundled Code.gs (${clip.length} chars) + iOS GitHub Update check & SideStore/AltStore feeds verified`);
 
     // 6. Verify Breakdown & Categories tabs render cleanly
     await page.locator('nav').getByRole('button', { name: 'Breakdown', exact: true }).click();

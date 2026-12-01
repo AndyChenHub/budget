@@ -114,3 +114,40 @@ export interface AppState {
 
 export type ActiveTab = 'home' | 'breakdown' | 'categories' | 'sheets';
 export type Perspective = 'all' | string;
+
+export interface UpdateStatus {
+  mode: 'git-server' | 'ios-ipa';
+  repo: string;
+  branch?: string;
+  currentVersion: string;
+  currentBuild: string;
+  currentSha: string;
+  currentCommitMessage?: string;
+  latestBuild?: string | null;
+  latestSha?: string | null;
+  latestCommitMessage?: string | null;
+  latestDate?: string | null;
+  ipaSizeBytes?: number | null;
+  commitsBehind: number;
+  pendingCommits: string[];
+  dirty?: boolean;
+  updateAvailable: boolean;
+  fetchError?: string | null;
+  ipaDownloadUrl: string;
+  altstoreSourceUrl: string;
+  releasesUrl: string;
+  checkedAt: string;
+}
+
+export interface UpdateApplyResult {
+  ok: boolean;
+  alreadyUpToDate: boolean;
+  previousSha: string;
+  newSha: string;
+  commitsPulled: number;
+  commits: string[];
+  depsInstalled: boolean;
+  rebuilt: boolean;
+  stashed?: boolean;
+  message: string;
+}

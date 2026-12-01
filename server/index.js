@@ -4,8 +4,53 @@ import cors from 'cors';
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { normalizeExpenditureSplit, resolveCategoryLink } from './seedData.js';
+
+const execFileAsync = promisify(execFile);
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const GITHUB_REPO = process.env.GITHUB_REPO || 'AndyChenHub/budget';
+const IPA_DOWNLOAD_URL = `https://github.com/${GITHUB_REPO}/releases/download/ipa-latest/RevolutBudget.ipa`;
+const ALTSTORE_SOURCE_URL = `https://github.com/${GITHUB_REPO}/releases/download/ipa-latest/altstore-source.json`;
+const RELEASES_URL = `https://github.com/${GITHUB_REPO}/releases`;
+let updateInProgress = false;
+
+async function runGit(args, timeout = 20000) {
+  const { stdout } = await execFileAsync('git', args, { cwd: REPO_ROOT, timeout });
+  return stdout.trim();
+}
+
+async function runNpm(args, timeout = 120000) {
+  const npmBin = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+  const { stdout } = await execFileAsync(npmBin, args, {
+    cwd: REPO_ROOT,
+    timeout,
+    shell: process.platform === 'win32',
+  });
+  return stdout.trim();
+}
+
+async function fetchLatestGitHubReleaseMeta() {
+  try {
+    const res = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases/tags/ipa-latest`, {
+      headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'RevolutBudgetOS' },
+    });
+    if (!res.ok) return null;
+    const rel = await res.json();
+    const ipaAsset = (rel.assets || []).find((a) => a.name === 'RevolutBudget.ipa');
+    const buildMatch = String(rel.body || '').match(/Build #(\d+)/i);
+    return {
+      latestBuild: buildMatch ? buildMatch[1] : null,
+      latestDate: ipaAsset?.updated_at || rel.published_at || null,
+      ipaSizeBytes: ipaAsset?.size || null,
+      ipaDownloadUrl: ipaAsset?.browser_download_url || IPA_DOWNLOAD_URL,
+    };
+  } catch {
+    return null;
+  }
+}
 import {
   getAppsScriptSource,
   getFullState,
@@ -508,6 +553,157 @@ app.put('/api/settings', async (req, res) => {
     res.json({ ok: true, ...state, presence: getPresenceList() });
   } catch (err) {
     res.status(400).json({ ok: false, error: err.message });
+  }
+});
+
+// --- GITHUB PULL & UPDATE ---
+app.get('/api/update/status', async (_req, res) => {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
+    const branch = await runGit(['rev-parse', '--abbrev-ref', 'HEAD']).catch(() => 'main');
+    const currentSha = await runGit(['rev-parse', '--short', 'HEAD']).catch(() => 'local');
+    const currentCommitMessage = await runGit(['log', '-1', '--pretty=%s']).catch(() => '');
+    const dirtyOut = await runGit(['status', '--porcelain']).catch(() => '');
+    const dirty = dirtyOut.length > 0;
+
+    let fetchError = null;
+    try {
+      await runGit(['fetch', 'origin', branch], 20000);
+    } catch (err) {
+      fetchError = err.message || 'Could not reach GitHub';
+    }
+
+    const latestSha = await runGit(['rev-parse', '--short', `origin/${branch}`]).catch(() => currentSha);
+    const latestCommitMessage = await runGit(['log', '-1', '--pretty=%s', `origin/${branch}`]).catch(
+      () => currentCommitMessage
+    );
+    const latestDate = await runGit(['log', '-1', '--pretty=%cI', `origin/${branch}`]).catch(() => null);
+    const commitsBehind = Number(
+      (await runGit(['rev-list', '--count', `HEAD..origin/${branch}`]).catch(() => '0')) || '0'
+    );
+    const pendingRaw =
+      commitsBehind > 0
+        ? await runGit(['log', '--pretty=%h %s', `HEAD..origin/${branch}`, '-n', '10']).catch(() => '')
+        : '';
+    const pendingCommits = pendingRaw ? pendingRaw.split(/\r?\n/).filter(Boolean) : [];
+
+    const releaseMeta = await fetchLatestGitHubReleaseMeta();
+
+    res.json({
+      ok: true,
+      mode: 'git-server',
+      repo: GITHUB_REPO,
+      branch,
+      currentVersion: pkg.version || '1.0.0',
+      currentBuild: 'local',
+      currentSha,
+      currentCommitMessage,
+      latestBuild: releaseMeta?.latestBuild || null,
+      latestSha,
+      latestCommitMessage,
+      latestDate: releaseMeta?.latestDate || latestDate,
+      ipaSizeBytes: releaseMeta?.ipaSizeBytes || null,
+      commitsBehind,
+      pendingCommits,
+      dirty,
+      updateAvailable: commitsBehind > 0,
+      fetchError,
+      ipaDownloadUrl: releaseMeta?.ipaDownloadUrl || IPA_DOWNLOAD_URL,
+      altstoreSourceUrl: ALTSTORE_SOURCE_URL,
+      releasesUrl: RELEASES_URL,
+      checkedAt: new Date().toISOString(),
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.post('/api/update', async (req, res) => {
+  if (updateInProgress) {
+    return res.status(409).json({ ok: false, error: 'An update from GitHub is already running.' });
+  }
+  updateInProgress = true;
+  try {
+    const autoStash = Boolean(req.body?.autoStash);
+    const branch = await runGit(['rev-parse', '--abbrev-ref', 'HEAD']);
+    const previousSha = await runGit(['rev-parse', '--short', 'HEAD']);
+    const dirtyOut = await runGit(['status', '--porcelain']);
+    let stashed = false;
+
+    if (dirtyOut.length > 0) {
+      if (!autoStash) {
+        return res.status(409).json({
+          ok: false,
+          dirty: true,
+          error:
+            'Local uncommitted edits detected. Commit them first or choose "Stash & Pull" to safely save them before updating.',
+        });
+      }
+      await runGit(['stash', 'push', '-u', '-m', `revolut-budget-pre-update-${Date.now()}`]);
+      stashed = true;
+    }
+
+    await runGit(['fetch', 'origin', branch], 25000);
+    const commitsBehind = Number(
+      (await runGit(['rev-list', '--count', `HEAD..origin/${branch}`])) || '0'
+    );
+
+    if (commitsBehind === 0) {
+      return res.json({
+        ok: true,
+        alreadyUpToDate: true,
+        previousSha,
+        newSha: previousSha,
+        commitsPulled: 0,
+        commits: [],
+        depsInstalled: false,
+        rebuilt: false,
+        stashed,
+        message: `Already up to date with GitHub (${previousSha}).`,
+      });
+    }
+
+    const pendingRaw = await runGit(['log', '--pretty=%h %s', `HEAD..origin/${branch}`, '-n', '10']).catch(
+      () => ''
+    );
+    const commits = pendingRaw ? pendingRaw.split(/\r?\n/).filter(Boolean) : [];
+    const changedFiles = await runGit(['diff', '--name-only', `HEAD..origin/${branch}`]).catch(() => '');
+    const depsChanged = /(^|\r?\n)package(-lock)?\.json(\r?\n|$)/.test(changedFiles);
+
+    await runGit(['pull', '--ff-only', 'origin', branch], 30000);
+    const newSha = await runGit(['rev-parse', '--short', 'HEAD']);
+
+    let depsInstalled = false;
+    if (depsChanged) {
+      await runNpm(['install', '--no-audit', '--no-fund'], 180000);
+      depsInstalled = true;
+    }
+
+    await runNpm(['run', 'build'], 120000);
+
+    broadcastEvent('app_updated', {
+      previousSha,
+      newSha,
+      commitsPulled: commitsBehind,
+      updatedAt: new Date().toISOString(),
+    });
+
+    res.json({
+      ok: true,
+      alreadyUpToDate: false,
+      previousSha,
+      newSha,
+      commitsPulled: commitsBehind,
+      commits,
+      depsInstalled,
+      rebuilt: true,
+      stashed,
+      message: `Updated ${previousSha} → ${newSha} (${commitsBehind} commit${commitsBehind === 1 ? '' : 's'} pulled & rebuilt).`,
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message || 'Failed to pull updates from GitHub' });
+  } finally {
+    updateInProgress = false;
   }
 });
 

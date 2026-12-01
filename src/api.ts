@@ -1,5 +1,12 @@
 import { Capacitor } from '@capacitor/core';
-import type { AppState, NetworkInfo, PresenceClient, SplitMode } from './types';
+import type {
+  AppState,
+  NetworkInfo,
+  PresenceClient,
+  SplitMode,
+  UpdateApplyResult,
+  UpdateStatus,
+} from './types';
 import {
   computeClientState,
   createDefaultRawStore,
@@ -612,11 +619,135 @@ export async function fetchAppsScriptCode(): Promise<{ code: string }> {
   };
 }
 
+export function getBuildInfo() {
+  return {
+    version: typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.0.0',
+    build: typeof __BUILD_NUMBER__ !== 'undefined' ? __BUILD_NUMBER__ : 'local',
+    sha: typeof __GIT_SHA__ !== 'undefined' ? __GIT_SHA__ : 'local',
+    builtAt: typeof __BUILT_AT__ !== 'undefined' ? __BUILT_AT__ : '',
+    repo: typeof __GITHUB_REPO__ !== 'undefined' ? __GITHUB_REPO__ : 'AndyChenHub/budget',
+  };
+}
+
+async function fetchDirectGitHubUpdateStatus(): Promise<UpdateStatus> {
+  const info = getBuildInfo();
+  const ipaFallback = `https://github.com/${info.repo}/releases/download/ipa-latest/RevolutBudget.ipa`;
+  const sourceFallback = `https://github.com/${info.repo}/releases/download/ipa-latest/altstore-source.json`;
+  const releasesUrl = `https://github.com/${info.repo}/releases`;
+
+  let latestBuild: string | null = null;
+  let latestSha: string | null = null;
+  let latestCommitMessage: string | null = null;
+  let latestDate: string | null = null;
+  let ipaSizeBytes: number | null = null;
+  let ipaDownloadUrl = ipaFallback;
+  let fetchError: string | null = null;
+
+  try {
+    const [relRes, commitRes] = await Promise.all([
+      fetch(`https://api.github.com/repos/${info.repo}/releases/tags/ipa-latest`, {
+        headers: { Accept: 'application/vnd.github+json' },
+      }).catch(() => null),
+      fetch(`https://api.github.com/repos/${info.repo}/commits/main`, {
+        headers: { Accept: 'application/vnd.github+json' },
+      }).catch(() => null),
+    ]);
+
+    if (relRes && relRes.ok) {
+      const rel = await relRes.json();
+      const ipaAsset = (rel.assets || []).find(
+        (a: { name?: string }) => a.name === 'RevolutBudget.ipa'
+      );
+      const buildMatch = String(rel.body || '').match(/Build #(\d+)/i);
+      if (buildMatch) latestBuild = buildMatch[1];
+      if (ipaAsset?.browser_download_url) ipaDownloadUrl = ipaAsset.browser_download_url;
+      if (ipaAsset?.size) ipaSizeBytes = Number(ipaAsset.size);
+      latestDate = ipaAsset?.updated_at || rel.published_at || null;
+    }
+
+    if (commitRes && commitRes.ok) {
+      const c = await commitRes.json();
+      if (c?.sha) latestSha = String(c.sha).slice(0, 7);
+      if (c?.commit?.message) latestCommitMessage = String(c.commit.message).split('\n')[0];
+      if (!latestDate && c?.commit?.committer?.date) latestDate = c.commit.committer.date;
+    }
+
+    if ((!relRes || !relRes.ok) && (!commitRes || !commitRes.ok)) {
+      fetchError = 'Could not reach GitHub right now. Check your internet connection.';
+    }
+  } catch (err) {
+    fetchError = err instanceof Error ? err.message : 'Could not reach GitHub';
+  }
+
+  const curBuildNum = Number(info.build);
+  const latBuildNum = Number(latestBuild);
+  const buildNewer =
+    !Number.isNaN(curBuildNum) && !Number.isNaN(latBuildNum) && latBuildNum > curBuildNum;
+  const shaDifferent =
+    Boolean(latestSha) &&
+    Boolean(info.sha) &&
+    info.sha !== 'local' &&
+    latestSha !== info.sha;
+  const updateAvailable = buildNewer || (Number.isNaN(curBuildNum) ? shaDifferent : false);
+
+  return {
+    mode: 'ios-ipa',
+    repo: info.repo,
+    branch: 'main',
+    currentVersion: info.version,
+    currentBuild: info.build,
+    currentSha: info.sha,
+    latestBuild,
+    latestSha,
+    latestCommitMessage,
+    latestDate,
+    ipaSizeBytes,
+    commitsBehind: updateAvailable ? 1 : 0,
+    pendingCommits:
+      updateAvailable && latestSha && latestCommitMessage
+        ? [`${latestSha} ${latestCommitMessage}`]
+        : [],
+    updateAvailable,
+    fetchError,
+    ipaDownloadUrl,
+    altstoreSourceUrl: sourceFallback,
+    releasesUrl,
+    checkedAt: new Date().toISOString(),
+  };
+}
+
+export async function checkAppUpdate(): Promise<UpdateStatus> {
+  if (!standaloneMode) {
+    try {
+      return await request<UpdateStatus>('/api/update/status');
+    } catch (err) {
+      if (!isNetworkFallback(err)) throw err;
+      standaloneMode = true;
+    }
+  }
+  return fetchDirectGitHubUpdateStatus();
+}
+
+export async function pullAndUpdateFromGitHub(
+  options?: { autoStash?: boolean }
+): Promise<UpdateApplyResult> {
+  if (standaloneMode) {
+    throw new Error(
+      'On iPhone, install the latest RevolutBudget.ipa via Download, SideStore, or AltStore.'
+    );
+  }
+  return request<UpdateApplyResult>('/api/update', {
+    method: 'POST',
+    body: JSON.stringify({ autoStash: Boolean(options?.autoStash) }),
+  });
+}
+
 export function subscribeRealtimeSync(
   member: string,
   device: string,
   onState: (state: AppState) => void,
-  onPresence: (presence: PresenceClient[]) => void
+  onPresence: (presence: PresenceClient[]) => void,
+  onAppUpdated?: (info: { newSha: string; commitsPulled: number }) => void
 ): () => void {
   if (standaloneMode || typeof EventSource === 'undefined') {
     onPresence([
@@ -654,6 +785,15 @@ export function subscribeRealtimeSync(
     try {
       const data = JSON.parse((event as MessageEvent).data);
       if (Array.isArray(data.presence)) onPresence(data.presence);
+    } catch {
+      // ignore
+    }
+  });
+
+  es.addEventListener('app_updated', (event) => {
+    try {
+      const data = JSON.parse((event as MessageEvent).data);
+      onAppUpdated?.(data);
     } catch {
       // ignore
     }

@@ -10,9 +10,18 @@ import {
   CheckCircle2,
   AlertCircle,
   Settings2,
+  GitBranch,
+  ArrowDownToLine,
+  Smartphone,
 } from 'lucide-react';
-import type { AppState } from '../types';
-import { fetchAppsScriptCode, isNativeApp } from '../api';
+import type { AppState, UpdateStatus } from '../types';
+import {
+  checkAppUpdate,
+  fetchAppsScriptCode,
+  getBuildInfo,
+  isNativeApp,
+  pullAndUpdateFromGitHub,
+} from '../api';
 import { copyToClipboard, formatCompactMoney, formatMoney } from '../utils/format';
 
 interface SheetsHubScreenProps {
@@ -46,6 +55,19 @@ export const SheetsHubScreen: React.FC<SheetsHubScreenProps> = ({
   const [statusMsg, setStatusMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [previewTab, setPreviewTab] = useState<'main' | 'sub' | 'members' | 'expenditures'>('main');
 
+  // GitHub Pull & Update state
+  const buildInfo = getBuildInfo();
+  const [updateInfo, setUpdateInfo] = useState<UpdateStatus | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [applyingUpdate, setApplyingUpdate] = useState(false);
+  const [updateMsg, setUpdateMsg] = useState<{
+    type: 'ok' | 'err';
+    text: string;
+    needsStash?: boolean;
+    reloadedReady?: boolean;
+  } | null>(null);
+  const [copiedSource, setCopiedSource] = useState(false);
+
   const symbol = state.settings.CurrencySymbol || '$';
   const mainCats = state.categories.filter((c) => c.kind === 'Main');
   const subCats = state.categories.filter((c) => c.kind === 'Sub');
@@ -66,6 +88,73 @@ export const SheetsHubScreen: React.FC<SheetsHubScreenProps> = ({
     if (ok) {
       setCopiedScript(true);
       setTimeout(() => setCopiedScript(false), 2500);
+    }
+  }
+
+  async function handleCheckUpdate() {
+    setCheckingUpdate(true);
+    setUpdateMsg(null);
+    try {
+      const info = await checkAppUpdate();
+      setUpdateInfo(info);
+      if (info.fetchError) {
+        setUpdateMsg({ type: 'err', text: info.fetchError });
+      } else if (info.updateAvailable) {
+        setUpdateMsg({
+          type: 'ok',
+          text:
+            info.mode === 'git-server'
+              ? `${info.commitsBehind} new commit${info.commitsBehind === 1 ? '' : 's'} ready to pull from GitHub.`
+              : `Newer GitHub build${info.latestBuild ? ` (#${info.latestBuild})` : ''} is available.`,
+        });
+      } else {
+        setUpdateMsg({
+          type: 'ok',
+          text: `Up to date with GitHub (${info.latestSha || info.currentSha}).`,
+        });
+      }
+    } catch (err) {
+      setUpdateMsg({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to check GitHub for updates',
+      });
+    } finally {
+      setCheckingUpdate(false);
+    }
+  }
+
+  async function handlePullFromGitHub(autoStash = false) {
+    setApplyingUpdate(true);
+    setUpdateMsg(null);
+    try {
+      const res = await pullAndUpdateFromGitHub({ autoStash });
+      setUpdateMsg({
+        type: 'ok',
+        text: res.message,
+        reloadedReady: !res.alreadyUpToDate && res.rebuilt,
+      });
+      const refreshed = await checkAppUpdate().catch(() => null);
+      if (refreshed) setUpdateInfo(refreshed);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Pull failed';
+      setUpdateMsg({
+        type: 'err',
+        text: msg,
+        needsStash: msg.toLowerCase().includes('uncommitted'),
+      });
+    } finally {
+      setApplyingUpdate(false);
+    }
+  }
+
+  async function handleCopyAltStoreSource() {
+    const src =
+      updateInfo?.altstoreSourceUrl ||
+      `https://github.com/${buildInfo.repo}/releases/download/ipa-latest/altstore-source.json`;
+    const ok = await copyToClipboard(src);
+    if (ok) {
+      setCopiedSource(true);
+      setTimeout(() => setCopiedSource(false), 2200);
     }
   }
 
@@ -490,6 +579,195 @@ export const SheetsHubScreen: React.FC<SheetsHubScreenProps> = ({
             Run Guided Setup Wizard
           </button>
         </div>
+      </div>
+
+      {/* Pull & Update from GitHub Card */}
+      <div className="mt-4 rounded-[22px] bg-[#141418] p-4 ring-1 ring-white/6">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <GitBranch size={15} className="text-sky-400" />
+            <div>
+              <h2 className="text-sm font-bold text-white">App Updates (GitHub)</h2>
+              <p className="font-mono text-[10.5px] text-white/45">
+                v{buildInfo.version}
+                {buildInfo.build !== 'local' ? ` · Build #${buildInfo.build}` : ''} ·{' '}
+                {updateInfo?.currentSha || buildInfo.sha}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleCheckUpdate}
+            disabled={checkingUpdate || applyingUpdate}
+            className="flex shrink-0 items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 text-[11px] font-bold text-white transition hover:bg-white/18 disabled:opacity-50"
+          >
+            <RefreshCw size={12} className={checkingUpdate ? 'animate-spin' : ''} />
+            {checkingUpdate ? 'Checking...' : 'Check GitHub'}
+          </button>
+        </div>
+
+        {/* Status Summary & Pending Commits */}
+        {updateInfo && (
+          <div className="mt-3 rounded-2xl bg-black/40 p-3 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="text-white/55">GitHub ({updateInfo.repo})</span>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                  updateInfo.updateAvailable
+                    ? 'bg-sky-500/20 text-sky-300'
+                    : 'bg-emerald-500/20 text-emerald-300'
+                }`}
+              >
+                {updateInfo.updateAvailable ? 'Update Available' : 'Up to Date'}
+              </span>
+            </div>
+
+            {updateInfo.latestCommitMessage && (
+              <p className="mt-1.5 truncate text-[11.5px] text-white/80">
+                <span className="font-mono text-sky-300">{updateInfo.latestSha}</span>{' '}
+                {updateInfo.latestCommitMessage}
+              </p>
+            )}
+
+            {updateInfo.latestBuild && (
+              <p className="mt-1 text-[10.5px] text-white/45">
+                Latest iOS IPA: Build #{updateInfo.latestBuild}
+                {updateInfo.ipaSizeBytes
+                  ? ` · ${(updateInfo.ipaSizeBytes / (1024 * 1024)).toFixed(2)} MB`
+                  : ''}
+              </p>
+            )}
+
+            {updateInfo.pendingCommits.length > 0 && (
+              <ul className="mt-2 space-y-1 border-t border-white/8 pt-2 font-mono text-[10.5px] text-white/65">
+                {updateInfo.pendingCommits.slice(0, 4).map((c) => (
+                  <li key={c} className="truncate">
+                    • {c}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+
+        {/* Platform Actions: Git Pull on Web/Server vs 1-Tap IPA / SideStore / AltStore on iPhone */}
+        {!isNativeApp() && updateInfo?.mode !== 'ios-ipa' ? (
+          <div className="mt-3 space-y-2">
+            <button
+              type="button"
+              onClick={() => handlePullFromGitHub(false)}
+              disabled={applyingUpdate || checkingUpdate}
+              className="flex w-full items-center justify-center gap-2 rounded-full bg-white py-3 text-xs font-bold text-black transition hover:bg-white/90 active:scale-[0.98] disabled:opacity-50"
+            >
+              <ArrowDownToLine size={14} />
+              {applyingUpdate ? 'Pulling & Rebuilding...' : 'Pull & Update from GitHub'}
+            </button>
+
+            <div className="grid grid-cols-2 gap-2">
+              <a
+                href={
+                  updateInfo?.ipaDownloadUrl ||
+                  `https://github.com/${buildInfo.repo}/releases/download/ipa-latest/RevolutBudget.ipa`
+                }
+                target="_blank"
+                rel="noreferrer"
+                className="flex items-center justify-center gap-1.5 rounded-full bg-white/10 py-2.5 text-[11px] font-semibold text-white transition hover:bg-white/18"
+              >
+                <Smartphone size={13} /> Download iOS .ipa
+              </a>
+              <button
+                type="button"
+                onClick={handleCopyAltStoreSource}
+                className="flex items-center justify-center gap-1.5 rounded-full bg-white/10 py-2.5 text-[11px] font-semibold text-white transition hover:bg-white/18"
+              >
+                {copiedSource ? <Check size={13} /> : <Copy size={13} />}
+                {copiedSource ? 'Feed Copied' : 'SideStore Feed'}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="mt-3 space-y-2">
+            <a
+              href={
+                updateInfo?.ipaDownloadUrl ||
+                `https://github.com/${buildInfo.repo}/releases/download/ipa-latest/RevolutBudget.ipa`
+              }
+              target="_blank"
+              rel="noreferrer"
+              className="flex w-full items-center justify-center gap-2 rounded-full bg-white py-3 text-xs font-bold text-black transition hover:bg-white/90 active:scale-[0.98]"
+            >
+              <ArrowDownToLine size={14} />
+              Download Latest .ipa from GitHub
+            </a>
+
+            <div className="grid grid-cols-2 gap-2">
+              <a
+                href={`sidestore://source?url=${encodeURIComponent(
+                  updateInfo?.altstoreSourceUrl ||
+                    `https://github.com/${buildInfo.repo}/releases/download/ipa-latest/altstore-source.json`
+                )}`}
+                className="flex items-center justify-center gap-1.5 rounded-full bg-sky-500/20 py-2.5 text-[11px] font-bold text-sky-300 transition hover:bg-sky-500/30"
+              >
+                <Smartphone size={12} /> SideStore Feed
+              </a>
+              <a
+                href={`altstore://source?url=${encodeURIComponent(
+                  updateInfo?.altstoreSourceUrl ||
+                    `https://github.com/${buildInfo.repo}/releases/download/ipa-latest/altstore-source.json`
+                )}`}
+                className="flex items-center justify-center gap-1.5 rounded-full bg-purple-500/20 py-2.5 text-[11px] font-bold text-purple-300 transition hover:bg-purple-500/30"
+              >
+                <Smartphone size={12} /> AltStore Feed
+              </a>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleCopyAltStoreSource}
+              className="flex w-full items-center justify-center gap-1.5 rounded-full bg-white/8 py-2 text-[11px] font-semibold text-white/80 transition hover:bg-white/14"
+            >
+              {copiedSource ? <Check size={12} /> : <Copy size={12} />}
+              {copiedSource ? 'Auto-Update Feed URL Copied!' : 'Copy Auto-Update Source URL'}
+            </button>
+          </div>
+        )}
+
+        {updateMsg && (
+          <div
+            className={`mt-3 space-y-2 rounded-xl px-3 py-2.5 text-xs ${
+              updateMsg.type === 'ok'
+                ? 'bg-emerald-500/15 text-emerald-300'
+                : 'bg-rose-500/15 text-rose-300'
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              {updateMsg.type === 'ok' ? <CheckCircle2 size={14} /> : <AlertCircle size={14} />}
+              <span>{updateMsg.text}</span>
+            </div>
+
+            {updateMsg.needsStash && (
+              <button
+                type="button"
+                disabled={applyingUpdate}
+                onClick={() => handlePullFromGitHub(true)}
+                className="w-full rounded-full bg-white/15 py-1.5 text-[11px] font-bold text-white hover:bg-white/25"
+              >
+                Stash Local Edits &amp; Pull Update
+              </button>
+            )}
+
+            {updateMsg.reloadedReady && (
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="w-full rounded-full bg-white py-1.5 text-[11px] font-bold text-black"
+              >
+                Reload App Now
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

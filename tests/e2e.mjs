@@ -256,11 +256,17 @@ async function run() {
     await phone2.waitForSelector('text=Set a monthly limit', { state: 'detached' });
     console.log('✓ 9. Revolut Set Limit calculator keypad verified');
 
-    // 10. Google Sheets Hub
+    // 10. Google Sheets Hub & GitHub Pull/Update Card
     await phone2.locator('nav').getByRole('button', { name: 'Sheets', exact: true }).click();
     await phone2.waitForSelector('text=Revolut Budget OS');
     await phone2.waitForSelector('text=Copy Code.gs');
-    console.log('✓ 10. Google Sheets Hub & Live Inspector verified');
+    await phone2.waitForSelector('text=App Updates (GitHub)');
+    await phone2.getByRole('button', { name: 'Check GitHub', exact: true }).click();
+    await phone2.waitForSelector('text=GitHub (AndyChenHub/budget)', { timeout: 15000 });
+    await phone2.waitForSelector('text=Pull & Update from GitHub');
+    await phone2.getByText('App Updates (GitHub)').scrollIntoViewIfNeeded();
+    await phone2.screenshot({ path: path.join(SHOTS_DIR, 'v7-github-updates-web.png') });
+    console.log('✓ 10. Google Sheets Hub & GitHub Pull/Update status check verified');
 
     // 11. Clean Teardown via UI -> verify settlement returns to exact baseline!
     for (const expName of ['Puppy Checkup', 'Sam Concert Ticket', 'Bunnings Paint', 'Sydney Weekend Flight']) {

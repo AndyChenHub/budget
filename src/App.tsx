@@ -129,10 +129,14 @@ export function App() {
       activeMember,
       device,
       (nextState) => setState(nextState),
-      (nextPresence) => setPresence(nextPresence)
+      (nextPresence) => setPresence(nextPresence),
+      (info) => {
+        showToast(`Updated from GitHub (${info.newSha}) — reloading...`);
+        setTimeout(() => window.location.reload(), 1200);
+      }
     );
     return unsub;
-  }, [activeMember]);
+  }, [activeMember, showToast]);
 
   useEffect(() => {
     if (!state?.connection.connected) return;

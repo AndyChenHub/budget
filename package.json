@@ -9,6 +9,7 @@
     "dev:api": "node server/index.js",
     "build": "tsc --noEmit && vite build",
     "cap:sync": "npm run build && npx cap sync ios",
+    "update": "node scripts/update-from-github.mjs",
     "test:e2e": "node tests/e2e.mjs",
     "preview": "vite preview --host",
     "start": "node server/index.js"

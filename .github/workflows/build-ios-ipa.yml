@@ -240,11 +240,97 @@ jobs:
           rm -rf verify_ipa
           echo "ALL IPA STRUCTURAL, BINARY, PLIST, AND ASSET VALIDATIONS PASSED!"
 
+      - name: Generate & validate AltStore / SideStore auto-update source JSON
+        run: |
+          set -euo pipefail
+          export IPA_SIZE=$(stat -f%z RevolutBudget.ipa)
+          export IPA_SHA256=$(shasum -a 256 RevolutBudget.ipa | awk '{print $1}')
+          export COMMIT_MSG=$(git log -1 --pretty=%s)
+          export SHORT_SHA=$(git rev-parse --short HEAD)
+          export ISO_DATE=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          export BUILD_NUM="${{ github.run_number }}"
+          export REPO="${{ github.repository }}"
+
+          node -e '
+            const fs = require("fs");
+            const repo = process.env.REPO;
+            const buildNum = String(process.env.BUILD_NUM);
+            const size = Number(process.env.IPA_SIZE);
+            const sha256 = process.env.IPA_SHA256;
+            const date = process.env.ISO_DATE;
+            const msg = process.env.COMMIT_MSG;
+            const shortSha = process.env.SHORT_SHA;
+            if (!repo || !buildNum || !size || !sha256) {
+              throw new Error("Missing required env vars for altstore-source.json");
+            }
+            const ipaUrl = `https://github.com/${repo}/releases/download/ipa-latest/RevolutBudget.ipa`;
+            const iconUrl = `https://github.com/${repo}/releases/download/ipa-latest/icon.png`;
+            const sourceUrl = `https://github.com/${repo}/releases/download/ipa-latest/altstore-source.json`;
+            const desc = `Build #${buildNum} (${shortSha}): ${msg}`;
+
+            const manifest = {
+              name: "Revolut Budget OS",
+              subtitle: "Shared household budgeting with Beem splits & Google Sheets",
+              description: "Official auto-update source for Revolut Budget OS built directly from GitHub.",
+              iconURL: iconUrl,
+              website: `https://github.com/${repo}`,
+              sourceURL: sourceUrl,
+              tintColor: "#1D4ED8",
+              apps: [
+                {
+                  name: "Revolut Budget",
+                  bundleIdentifier: "com.revolutbudget.app",
+                  developerName: "AndyChenHub",
+                  subtitle: "Shared household budget & Beem expense splitting",
+                  localizedDescription: "Revolut-inspired shared budgeting app with Beem-style per-expense splitting, custom grouped categories, two-phone pairing, and live Google Sheets sync.",
+                  iconURL: iconUrl,
+                  tintColor: "#1D4ED8",
+                  category: "finance",
+                  version: "1.0.0",
+                  buildVersion: buildNum,
+                  versionDate: date,
+                  versionDescription: desc,
+                  downloadURL: ipaUrl,
+                  size,
+                  minOSVersion: "15.0",
+                  versions: [
+                    {
+                      version: "1.0.0",
+                      buildVersion: buildNum,
+                      date,
+                      localizedDescription: desc,
+                      downloadURL: ipaUrl,
+                      size,
+                      sha256,
+                      minOSVersion: "15.0"
+                    }
+                  ],
+                  appPermissions: {
+                    entitlements: [],
+                    privacy: {
+                      NSLocalNetworkUsageDescription: "Sync household budget in real time with your partner on the same Wi-Fi network."
+                    }
+                  }
+                }
+              ],
+              news: []
+            };
+
+            fs.writeFileSync("altstore-source.json", JSON.stringify(manifest, null, 2));
+            const check = JSON.parse(fs.readFileSync("altstore-source.json", "utf8"));
+            if (!check.apps?.[0]?.downloadURL || !check.apps?.[0]?.versions?.[0]?.sha256) {
+              throw new Error("Invalid altstore-source.json structure");
+            }
+            console.log("Generated & validated altstore-source.json:", desc, `(${size} bytes)`);
+          '
+
       - name: Upload RevolutBudget.ipa as Workflow Artifact
         uses: actions/upload-artifact@v4
         with:
           name: RevolutBudget-iOS-IPA
-          path: RevolutBudget.ipa
+          path: |
+            RevolutBudget.ipa
+            altstore-source.json
           retention-days: 90
 
       - name: Publish RevolutBudget.ipa to GitHub Releases
@@ -257,15 +343,19 @@ jobs:
 
             ### Verified in CI
             - `arm64` `iPhoneOS` device archive (`App`, `Capacitor.framework`, `Cordova.framework`)
-            - Valid `capacitor://` iOS scheme + native `CapacitorHttp` enabled for CORS-free Google Sheets sync
+            - Valid `capacitor://` iOS scheme + native `CapacitorHttp` enabled for CORS-free Google Sheets & GitHub update sync
             - Pure-black launch screen, dark status bar, `NSAllowsLocalNetworking`, and `revolutbudget://` deep-link pairing
             - Relative `./assets/` bundle verified with zero missing assets
+            - Auto-update `altstore-source.json` feed generated & verified for SideStore / AltStore
 
-            ### How to install on iPhone
+            ### How to install & auto-update on iPhone
+            - **SideStore / AltStore (1-Tap Auto-Updates):** Add `https://github.com/${{ github.repository }}/releases/download/ipa-latest/altstore-source.json` as a Source (or tap **SideStore Feed** / **AltStore Feed** inside the app's Sheets tab).
             - **Sideloadly (Windows/Mac):** Download `RevolutBudget.ipa`, connect your iPhone via USB, drag into Sideloadly, and sign with your Apple ID. Enable **Settings → Privacy & Security → Developer Mode** on iOS 16+.
-            - **AltStore / SideStore:** Download `RevolutBudget.ipa` directly on your iPhone and open in AltStore / SideStore.
             - **TrollStore:** Install directly with no signing needed.
-          files: RevolutBudget.ipa
+          files: |
+            RevolutBudget.ipa
+            altstore-source.json
+            resources/icon.png
           make_latest: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
