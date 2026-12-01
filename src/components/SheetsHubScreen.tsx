@@ -250,10 +250,10 @@ export const SheetsHubScreen: React.FC<SheetsHubScreenProps> = ({
         <div className="no-scrollbar mt-3 flex gap-1.5 overflow-x-auto pb-1">
           {(
             [
-              ['main', 'Main Breakdown'],
-              ['sub', 'Main.Sub'],
+              ['main', 'Categories'],
+              ['sub', 'Subcategories'],
               ['members', 'People'],
-              ['expenditures', 'Expenditures'],
+              ['expenditures', 'Recent'],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -316,8 +316,8 @@ export const SheetsHubScreen: React.FC<SheetsHubScreenProps> = ({
             <table className="w-full text-left text-[11px]">
               <thead className="bg-[#1C1E2A] text-white/65">
                 <tr>
-                  <th className="px-2.5 py-2">FullPath</th>
-                  <th className="px-2 py-2 text-right">Limit</th>
+                  <th className="px-2.5 py-2">Subcategory</th>
+                  <th className="px-2 py-2">Group</th>
                   <th className="px-2 py-2 text-right">Spent</th>
                   <th className="px-2.5 py-2 text-right">Left</th>
                 </tr>
@@ -325,17 +325,13 @@ export const SheetsHubScreen: React.FC<SheetsHubScreenProps> = ({
               <tbody className="divide-y divide-white/6">
                 {subCats.map((c) => (
                   <tr key={c.id}>
-                    <td className="px-2.5 py-2 font-mono text-[10.5px] font-medium text-sky-300">
-                      {c.fullPath}
-                    </td>
-                    <td className="tabular-nums px-2 py-2 text-right text-white/65">
-                      {formatCompactMoney(c.monthlyLimit, symbol)}
-                    </td>
+                    <td className="px-2.5 py-2 font-semibold text-white">{c.subcategory}</td>
+                    <td className="px-2 py-2 text-white/55">{c.mainCategory}</td>
                     <td className="tabular-nums px-2 py-2 text-right font-semibold text-white">
                       {formatCompactMoney(c.totalSpent, symbol)}
                     </td>
                     <td className="tabular-nums px-2.5 py-2 text-right text-emerald-400">
-                      {formatCompactMoney(c.remaining, symbol)}
+                      {c.monthlyLimit > 0 ? formatCompactMoney(c.remaining, symbol) : '—'}
                     </td>
                   </tr>
                 ))}

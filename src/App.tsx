@@ -155,8 +155,10 @@ export function App() {
       ? await updateExpenditure(payload.id, payload)
       : await createExpenditure(payload);
     setState(next);
-    const path = payload.subcategory ? `${payload.mainCategory}.${payload.subcategory}` : payload.mainCategory;
-    showToast(payload.id ? `Updated ${payload.title}` : `Logged to ${path}`);
+    const label = payload.subcategory
+      ? `${payload.subcategory} (${payload.mainCategory})`
+      : payload.mainCategory;
+    showToast(payload.id ? `Updated ${payload.title}` : `Saved to ${label}`);
   }
 
   async function handleDeleteExpenditure(id: string) {
@@ -168,9 +170,11 @@ export function App() {
   async function handleCreateCategory(payload: Parameters<typeof createCategory>[0]) {
     const next = await createCategory(payload);
     setState(next);
-    const path =
-      payload.kind === 'Sub' ? `${payload.mainCategory}.${payload.subcategory}` : payload.mainCategory;
-    showToast(`Created ${path}`);
+    const label =
+      payload.kind === 'Sub'
+        ? `${payload.subcategory} under ${payload.mainCategory}`
+        : payload.mainCategory;
+    showToast(`Added ${label}`);
   }
 
   async function handleUpdateCategory(id: string, payload: Parameters<typeof updateCategory>[1]) {

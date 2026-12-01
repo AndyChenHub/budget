@@ -4,11 +4,8 @@ import {
   Plus,
   SlidersHorizontal,
   Smartphone,
-  FolderTree,
   ChevronRight,
   X,
-  Users,
-  BarChart2,
 } from 'lucide-react';
 import type { AppState, Expenditure, Perspective, PresenceClient } from '../types';
 import {
@@ -49,19 +46,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onOpenPair,
   onOpenLedger,
   onGoBreakdown,
-  onGoCategories,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
-  const [heroSlide, setHeroSlide] = useState<0 | 1 | 2>(0);
+  const [heroSlide, setHeroSlide] = useState<0 | 1>(0);
 
   const symbol = state.settings.CurrencySymbol || '$';
   const currentMemberObj = state.members.find((m) => m.name === activeMember) || state.members[0];
-  const mainCategories = useMemo(
-    () => state.categories.filter((c) => c.kind === 'Main'),
-    [state.categories]
-  );
 
-  const categoryColorMap = useMemo(() => {
+  const categoryStyleMap = useMemo(() => {
     const map = new Map<string, { color: string; icon: string }>();
     for (const c of state.categories) {
       map.set(c.fullPath, { color: c.color, icon: c.icon });
@@ -71,26 +63,20 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   }, [state.categories]);
 
   const heroData = useMemo(() => {
-    const periodLabel = formatPeriodLabel(state.settings.ActiveMonthStart);
+    const period = formatPeriodLabel(state.settings.ActiveMonthStart);
     if (perspective !== 'all') {
       const m = state.members.find((x) => x.name === perspective);
       const trueCost = m ? m.personalSpend + m.fairShare : 0;
-      const allowanceLeft = m ? m.personalAllowance - m.personalSpend : 0;
       const slides = [
         {
-          label: `${perspective} · Total spent (${periodLabel})`,
+          label: `${perspective} · Spent (${period})`,
           amount: m?.totalPaid ?? 0,
-          pill: `${m ? Math.round(m.splitWeight * 100) : 50}% share`,
+          pill: `Shared ${formatCompactMoney(m?.sharedPaid ?? 0, symbol)} · Own ${formatCompactMoney(m?.personalSpend ?? 0, symbol)}`,
         },
         {
-          label: `${perspective} · True cost (Own + Shared share)`,
+          label: `${perspective} · Fair share + Own`,
           amount: trueCost,
-          pill: `Own ${formatCompactMoney(m?.personalSpend ?? 0, symbol)}`,
-        },
-        {
-          label: `${perspective} · Personal allowance left`,
-          amount: allowanceLeft,
-          pill: `Cap ${formatCompactMoney(m?.personalAllowance ?? 0, symbol)}`,
+          pill: `${m ? Math.round(m.splitWeight * 100) : 50}% split`,
         },
       ];
       return slides[heroSlide];
@@ -98,19 +84,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
     const slides = [
       {
-        label: `${state.settings.HouseholdName} · Spent (${periodLabel})`,
+        label: `Spent · ${period}`,
         amount: state.summary.totalSpent,
-        pill: `${Math.round(state.summary.pctUsed * 100)}% of ${formatCompactMoney(state.summary.budgetLimit, symbol)}`,
+        pill: `${formatCompactMoney(Math.max(0, state.summary.budgetRemaining), symbol)} left of ${formatCompactMoney(state.summary.budgetLimit, symbol)}`,
       },
       {
-        label: `Monthly budget · Remaining`,
+        label: `Remaining · ${period}`,
         amount: state.summary.budgetRemaining,
         pill: `Limit ${formatCompactMoney(state.summary.budgetLimit, symbol)}`,
-      },
-      {
-        label: `Shared household pool`,
-        amount: state.summary.sharedSpend,
-        pill: `Personal ${formatCompactMoney(state.summary.personalSpend, symbol)}`,
       },
     ];
     return slides[heroSlide];
@@ -118,7 +99,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
   const { sign, whole, cents } = splitMoneyParts(heroData.amount, symbol);
 
-  const filteredExpenditures = useMemo(() => {
+  const recentExpenditures = useMemo(() => {
     let list = state.expenditures;
     if (perspective !== 'all') {
       list = list.filter((e) => e.paidBy === perspective);
@@ -128,43 +109,39 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       list = list.filter(
         (e) =>
           e.title.toLowerCase().includes(q) ||
-          e.fullPath.toLowerCase().includes(q) ||
           e.mainCategory.toLowerCase().includes(q) ||
           e.subcategory.toLowerCase().includes(q) ||
-          e.paidBy.toLowerCase().includes(q) ||
-          e.note.toLowerCase().includes(q)
+          e.paidBy.toLowerCase().includes(q)
       );
     }
-    return list.slice(0, 7);
+    return list.slice(0, 6);
   }, [state.expenditures, perspective, searchQuery]);
 
-  const budgetPct = Math.min(100, Math.round(state.summary.pctUsed * 100));
-  const partnerOnlineCount = presence.length;
   const p1 = state.members[0];
   const p2 = state.members[1];
-  const totalCoupleSpend = (p1?.totalPaid || 0) + (p2?.totalPaid || 0) || 1;
+  const partnerOnlineCount = presence.length;
 
   return (
     <div className="revolut-home-bg min-h-full pb-28 text-white">
-      {/* Top Revolut Navigation Bar */}
-      <div className="safe-top flex items-center gap-2 px-4 pb-2">
+      {/* Minimal Revolut Top Bar */}
+      <div className="safe-top flex items-center gap-2.5 px-4 pb-2">
         <button
           onClick={onSwitchActiveMember}
-          title={`Logged in as ${activeMember}. Tap to switch phone profile.`}
-          className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white ring-2 ring-white/30 transition active:scale-95"
+          title={`Logged in as ${activeMember}. Tap to switch profile.`}
+          className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white ring-2 ring-white/25 transition active:scale-95"
           style={{ backgroundColor: currentMemberObj?.accentColor || '#38BDF8' }}
         >
           {currentMemberObj?.initials || 'AL'}
-          <span className="absolute -right-0.5 -bottom-0.5 h-3 w-3 rounded-full border-2 border-[#163FE0] bg-emerald-400" />
+          <span className="absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full border-2 border-[#163FE0] bg-emerald-400" />
         </button>
 
-        <div className="flex flex-1 items-center gap-2 rounded-full bg-white/18 px-3.5 py-2 backdrop-blur-md transition focus-within:bg-white/25">
-          <Search size={15} className="shrink-0 text-white/75" />
+        <div className="flex flex-1 items-center gap-2 rounded-full bg-white/16 px-3.5 py-2 backdrop-blur-md transition focus-within:bg-white/24">
+          <Search size={15} className="shrink-0 text-white/70" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search spend or category..."
+            placeholder="Search"
             className="w-full bg-transparent text-sm font-medium text-white placeholder-white/70 outline-none"
           />
           {searchQuery && (
@@ -177,7 +154,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         <button
           onClick={onOpenPair}
           aria-label="Pair second phone"
-          className="relative flex h-9 items-center gap-1.5 rounded-full bg-white/18 px-3 text-xs font-semibold text-white backdrop-blur-md transition hover:bg-white/25 active:scale-95"
+          className="relative flex h-9 items-center gap-1.5 rounded-full bg-white/16 px-3 text-xs font-semibold text-white backdrop-blur-md transition hover:bg-white/24 active:scale-95"
         >
           <Smartphone size={14} />
           <span>Pair</span>
@@ -187,36 +164,28 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             </span>
           )}
         </button>
-
-        <button
-          onClick={() => onGoBreakdown('categories')}
-          aria-label="Breakdown"
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/18 text-white backdrop-blur-md transition hover:bg-white/25 active:scale-95"
-        >
-          <BarChart2 size={16} />
-        </button>
       </div>
 
-      {/* Perspective Toggle (All / Person 1 / Person 2) */}
-      <div className="mt-2 flex items-center justify-center gap-1.5 px-4">
+      {/* Calm Perspective Pills */}
+      <div className="mt-3 flex items-center justify-center gap-1.5 px-4">
         <button
           onClick={() => onChangePerspective('all')}
           className={`rounded-full px-3.5 py-1 text-xs font-semibold transition ${
             perspective === 'all'
-              ? 'bg-white text-black shadow-sm'
-              : 'bg-white/15 text-white/85 hover:bg-white/22'
+              ? 'bg-white text-black'
+              : 'bg-white/14 text-white/85 hover:bg-white/22'
           }`}
         >
-          All · {state.settings.HouseholdName}
+          All
         </button>
         {state.members.map((m) => (
           <button
             key={m.id}
             onClick={() => onChangePerspective(m.name)}
-            className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition ${
+            className={`flex items-center gap-1.5 rounded-full px-3.5 py-1 text-xs font-semibold transition ${
               perspective === m.name
-                ? 'bg-white text-black shadow-sm'
-                : 'bg-white/15 text-white/85 hover:bg-white/22'
+                ? 'bg-white text-black'
+                : 'bg-white/14 text-white/85 hover:bg-white/22'
             }`}
           >
             <span className="h-2 w-2 rounded-full" style={{ backgroundColor: m.accentColor }} />
@@ -225,16 +194,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         ))}
       </div>
 
-      {/* Centered Revolut Hero Expenditure Figure */}
-      <div className="mt-5 flex flex-col items-center px-4 text-center">
-        <p className="text-[13px] font-medium tracking-tight text-white/80">{heroData.label}</p>
+      {/* Revolut Centered Hero Amount */}
+      <div className="mt-7 flex flex-col items-center px-4 text-center">
+        <p className="text-[13px] font-medium text-white/75">{heroData.label}</p>
 
         <button
-          onClick={() => setHeroSlide(((heroSlide + 1) % 3) as 0 | 1 | 2)}
+          onClick={() => setHeroSlide((heroSlide === 0 ? 1 : 0) as 0 | 1)}
           className="mt-1.5 flex items-baseline justify-center tracking-tight transition active:scale-[0.98]"
-          title="Tap to cycle Total Spent / Budget Remaining / Shared Pool"
         >
-          <span className="tabular-nums text-[46px] leading-none font-bold text-white">
+          <span className="tabular-nums text-[48px] leading-none font-bold text-white">
             {sign}
             {whole}
           </span>
@@ -252,35 +220,35 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               state.summary.totalSpent
             )
           }
-          className="mt-3 rounded-full bg-white/18 px-5 py-1.5 text-[13px] font-semibold text-white backdrop-blur-md transition hover:bg-white/26 active:scale-95"
+          className="mt-3.5 rounded-full bg-white/16 px-4 py-1.5 text-[12.5px] font-semibold text-white backdrop-blur-md transition hover:bg-white/24 active:scale-95"
         >
           {heroData.pill}
         </button>
 
         <div className="mt-3.5 flex items-center gap-1.5">
-          {[0, 1, 2].map((idx) => (
+          {[0, 1].map((idx) => (
             <button
               key={idx}
-              onClick={() => setHeroSlide(idx as 0 | 1 | 2)}
-              aria-label={`Slide ${idx + 1}`}
+              onClick={() => setHeroSlide(idx as 0 | 1)}
+              aria-label={`Hero slide ${idx + 1}`}
               className={`h-1.5 rounded-full transition-all ${
-                heroSlide === idx ? 'w-4 bg-white' : 'w-1.5 bg-white/40'
+                heroSlide === idx ? 'w-4 bg-white' : 'w-1.5 bg-white/35'
               }`}
             />
           ))}
         </div>
       </div>
 
-      {/* 3 Focused Revolut Quick Actions (No Banking / Cards Clutter!) */}
-      <div className="mt-5 grid grid-cols-3 gap-3 px-8">
+      {/* 3 Calm Revolut Quick Actions */}
+      <div className="mt-6 grid grid-cols-3 gap-4 px-10">
         <QuickAction
           icon={<Plus size={22} strokeWidth={2.4} />}
-          label="Add spend"
+          label="Add"
           onClick={() => onOpenAdd()}
         />
         <QuickAction
           icon={<SlidersHorizontal size={19} strokeWidth={2.2} />}
-          label="Set limit"
+          label="Limit"
           onClick={() =>
             onOpenLimit(
               '__OVERALL__',
@@ -291,194 +259,67 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           }
         />
         <QuickAction
-          icon={<FolderTree size={19} strokeWidth={2.2} />}
-          label="Categories"
-          onClick={onGoCategories}
+          icon={<Smartphone size={19} strokeWidth={2.2} />}
+          label="Pair"
+          onClick={onOpenPair}
         />
       </div>
 
-      {/* Stacked Dark Glass Expenditure Cards */}
-      <div className="mt-6 space-y-3.5 px-4">
-        {/* Per-Person Expenditure & Settlement Card */}
+      {/* Minimal Stacked Cards: 1 Compact Split Strip + 1 Clean Recent List */}
+      <div className="mt-7 space-y-3.5 px-4">
+        {/* Compact Partner Summary Strip */}
         {p1 && p2 && (
-          <div
+          <button
             onClick={() => onGoBreakdown('people')}
-            className="revolut-glass cursor-pointer rounded-[22px] p-4 transition hover:bg-[#1e2438]/75 active:scale-[0.99]"
+            className="revolut-glass flex w-full items-center justify-between rounded-[22px] px-4 py-3.5 text-left transition hover:bg-[#1e2438]/75 active:scale-[0.99]"
           >
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Users size={15} className="text-sky-400" />
-                <span className="text-xs font-semibold tracking-wide text-white/80 uppercase">
-                  Who Spent What · {state.settings.SplitRule}
-                </span>
+            <div className="flex items-center gap-4">
+              <div>
+                <p className="flex items-center gap-1.5 text-[11px] text-white/55">
+                  <span className="h-2 w-2 rounded-full" style={{ backgroundColor: p1.accentColor }} />
+                  {p1.name}
+                </p>
+                <p className="tabular-nums mt-0.5 text-[15px] font-bold text-white">
+                  {formatCompactMoney(p1.totalPaid, symbol)}
+                </p>
               </div>
-              <span className="flex items-center gap-0.5 text-xs font-medium text-sky-300">
-                People <ChevronRight size={14} />
-              </span>
+              <div className="h-7 w-px bg-white/10" />
+              <div>
+                <p className="flex items-center gap-1.5 text-[11px] text-white/55">
+                  <span className="h-2 w-2 rounded-full" style={{ backgroundColor: p2.accentColor }} />
+                  {p2.name}
+                </p>
+                <p className="tabular-nums mt-0.5 text-[15px] font-bold text-white">
+                  {formatCompactMoney(p2.totalPaid, symbol)}
+                </p>
+              </div>
             </div>
 
-            <div className="mt-3 grid grid-cols-2 gap-3">
-              {[p1, p2].map((member) => (
-                <div key={member.id} className="rounded-2xl bg-black/35 p-3">
-                  <div className="flex items-center gap-2">
-                    <span
-                      className="flex h-6 w-6 items-center justify-center rounded-full text-[10px] font-bold text-black"
-                      style={{ backgroundColor: member.accentColor }}
-                    >
-                      {member.initials}
-                    </span>
-                    <span className="text-xs font-semibold text-white">{member.name}</span>
-                  </div>
-                  <p className="tabular-nums mt-2 text-lg font-bold text-white">
-                    {formatMoney(member.totalPaid, symbol)}
-                  </p>
-                  <p className="mt-0.5 text-[11px] text-white/55">
-                    Shared {formatCompactMoney(member.sharedPaid, symbol)} · Own{' '}
-                    {formatCompactMoney(member.personalSpend, symbol)}
-                  </p>
-                </div>
-              ))}
+            <div className="flex items-center gap-1 text-right">
+              <div>
+                <p className="text-[10px] text-white/45">{state.settings.SplitRule}</p>
+                <p className="text-xs font-semibold text-sky-300">
+                  {state.summary.settlementText}
+                </p>
+              </div>
+              <ChevronRight size={15} className="text-white/40" />
             </div>
-
-            <div className="mt-3 flex h-1.5 overflow-hidden rounded-full bg-white/10">
-              <div
-                className="h-full transition-all duration-500"
-                style={{
-                  width: `${Math.round((p1.totalPaid / totalCoupleSpend) * 100)}%`,
-                  backgroundColor: p1.accentColor,
-                }}
-              />
-              <div
-                className="h-full transition-all duration-500"
-                style={{
-                  width: `${Math.round((p2.totalPaid / totalCoupleSpend) * 100)}%`,
-                  backgroundColor: p2.accentColor,
-                }}
-              />
-            </div>
-
-            <div className="mt-2.5 flex items-center justify-between text-xs">
-              <span className="text-white/60">Shared settlement</span>
-              <span className="font-semibold text-sky-300">{state.summary.settlementText}</span>
-            </div>
-          </div>
+          </button>
         )}
 
-        {/* Main Categories Summary Card (Mortgage, House, Expenditure, etc.) */}
-        <div className="revolut-glass rounded-[22px] p-4">
-          <div className="mb-3 flex items-center justify-between">
-            <div>
-              <p className="text-xs font-semibold text-white/75">Main Categories</p>
-              <p className="text-[11px] text-white/45">
-                {formatMoney(state.summary.totalSpent, symbol)} of{' '}
-                {formatCompactMoney(state.summary.budgetLimit, symbol)} ({budgetPct}%)
-              </p>
-            </div>
-            <button
-              onClick={() => onGoBreakdown('categories')}
-              className="flex items-center gap-0.5 text-xs font-semibold text-sky-300 hover:text-sky-200"
-            >
-              Breakdown <ChevronRight size={14} />
-            </button>
-          </div>
-
-          <div className="space-y-2.5">
-            {mainCategories.map((cat) => {
-              const pct = Math.min(100, Math.round(cat.pctUsed * 100));
-              const subCount = state.categories.filter(
-                (c) => c.kind === 'Sub' && c.mainCategory === cat.mainCategory
-              ).length;
-              return (
-                <button
-                  key={cat.id}
-                  onClick={() => onGoBreakdown('categories')}
-                  className="w-full rounded-2xl bg-black/30 p-3 text-left transition hover:bg-black/45"
-                >
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2.5">
-                      <div
-                        className="flex h-8 w-8 items-center justify-center rounded-full"
-                        style={{ backgroundColor: `${cat.color}28`, color: cat.color }}
-                      >
-                        {renderCategoryIcon(cat.icon, 15)}
-                      </div>
-                      <div>
-                        <p className="text-sm font-bold text-white">{cat.mainCategory}</p>
-                        <p className="text-[11px] text-white/45">
-                          {subCount} {subCount === 1 ? 'subcategory' : 'subcategories'} · {cat.txCount}{' '}
-                          {cat.txCount === 1 ? 'item' : 'items'}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="text-right">
-                      <p className="tabular-nums text-sm font-bold text-white">
-                        {formatCompactMoney(cat.totalSpent, symbol)}
-                        {cat.monthlyLimit > 0 && (
-                          <span className="text-xs font-normal text-white/45">
-                            {' '}
-                            / {formatCompactMoney(cat.monthlyLimit, symbol)}
-                          </span>
-                        )}
-                      </p>
-                      <p
-                        className={`text-[11px] font-semibold ${
-                          cat.status === 'Over Budget'
-                            ? 'text-rose-400'
-                            : cat.status === 'Near Limit'
-                            ? 'text-amber-400'
-                            : 'text-emerald-400'
-                        }`}
-                      >
-                        {cat.monthlyLimit > 0
-                          ? cat.remaining >= 0
-                            ? `${formatCompactMoney(cat.remaining, symbol)} left`
-                            : `${formatCompactMoney(Math.abs(cat.remaining), symbol)} over`
-                          : 'No limit'}
-                      </p>
-                    </div>
-                  </div>
-                  {cat.monthlyLimit > 0 && (
-                    <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/10">
-                      <div
-                        className="h-full rounded-full transition-all duration-500"
-                        style={{
-                          width: `${pct}%`,
-                          backgroundColor:
-                            cat.status === 'Over Budget'
-                              ? '#F43F5E'
-                              : cat.status === 'Near Limit'
-                              ? '#F59E0B'
-                              : cat.color,
-                        }}
-                      />
-                    </div>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Recent Expenditures Card */}
-        <div className="revolut-glass rounded-[22px] p-4">
-          <div className="mb-2 flex items-center justify-between">
-            <span className="text-xs font-semibold text-white/70">
-              {perspective === 'all' ? 'Recent expenditures' : `${perspective}'s expenditures`}
-            </span>
-            <span className="text-[11px] text-white/45">Tap any row to edit</span>
-          </div>
-
-          {filteredExpenditures.length === 0 ? (
-            <div className="py-6 text-center text-sm text-white/50">
-              {searchQuery ? `No expenditures matching "${searchQuery}"` : 'No expenditures logged yet'}
+        {/* Clean Recent Expenditures Card (Revolut Screen 3) */}
+        <div className="revolut-glass rounded-[22px] px-4 pt-3.5 pb-2">
+          {recentExpenditures.length === 0 ? (
+            <div className="py-8 text-center text-sm text-white/50">
+              {searchQuery ? `No results for "${searchQuery}"` : 'No expenditures yet'}
             </div>
           ) : (
             <div className="divide-y divide-white/6">
-              {filteredExpenditures.map((exp) => {
-                const style =
-                  categoryColorMap.get(exp.fullPath) ||
-                  categoryColorMap.get(exp.mainCategory) || { color: '#38BDF8', icon: 'tag' };
-                const payer = state.members.find((m) => m.name === exp.paidBy);
+              {recentExpenditures.map((exp) => {
+                const st =
+                  categoryStyleMap.get(exp.fullPath) ||
+                  categoryStyleMap.get(exp.mainCategory) || { color: '#38BDF8', icon: 'tag' };
+                const label = exp.subcategory || exp.mainCategory;
 
                 return (
                   <button
@@ -488,40 +329,24 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   >
                     <div className="flex min-w-0 items-center gap-3">
                       <div
-                        className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full"
-                        style={{ backgroundColor: `${style.color}28`, color: style.color }}
+                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full"
+                        style={{ backgroundColor: `${st.color}26`, color: st.color }}
                       >
-                        {renderCategoryIcon(style.icon, 18)}
-                        {payer && (
-                          <span
-                            className="absolute -right-0.5 -bottom-0.5 flex h-4 w-4 items-center justify-center rounded-full border border-[#121521] text-[8px] font-bold text-black"
-                            style={{ backgroundColor: payer.accentColor }}
-                          >
-                            {payer.initials[0]}
-                          </span>
-                        )}
+                        {renderCategoryIcon(st.icon, 18)}
                       </div>
                       <div className="min-w-0">
-                        <p className="truncate text-[14px] font-semibold text-white">{exp.title}</p>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-white/50">
-                          <span
-                            className="rounded px-1.5 py-0.2 font-semibold"
-                            style={{ backgroundColor: `${style.color}24`, color: style.color }}
-                          >
-                            {exp.fullPath}
-                          </span>
-                          <span>· {formatShortDate(exp.date)}</span>
-                          <span>· {exp.paidBy}</span>
-                        </div>
+                        <p className="truncate text-[14.5px] font-semibold text-white">
+                          {exp.title}
+                        </p>
+                        <p className="mt-0.5 truncate text-[12px] text-white/50">
+                          {label} · {exp.paidBy} · {formatShortDate(exp.date)}
+                        </p>
                       </div>
                     </div>
 
-                    <div className="ml-3 shrink-0 text-right">
-                      <p className="tabular-nums text-[14px] font-semibold text-white">
-                        -{formatMoney(exp.amount, symbol)}
-                      </p>
-                      <p className="mt-0.5 text-[10px] text-white/45">{exp.scope}</p>
-                    </div>
+                    <p className="tabular-nums ml-3 shrink-0 text-[14.5px] font-semibold text-white">
+                      -{formatMoney(exp.amount, symbol)}
+                    </p>
                   </button>
                 );
               })}
@@ -530,9 +355,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
           <button
             onClick={onOpenLedger}
-            className="mt-2 w-full rounded-xl py-2 text-center text-[13px] font-semibold text-white/85 transition hover:bg-white/8"
+            className="mt-1 w-full rounded-xl py-2.5 text-center text-[13px] font-semibold text-white/80 transition hover:bg-white/6"
           >
-            See all ({state.expenditures.length})
+            See all
           </button>
         </div>
       </div>

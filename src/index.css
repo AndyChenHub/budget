@@ -9,6 +9,20 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     overscroll-behavior-y: none;
+    touch-action: manipulation;
+  }
+
+  /* Hide ALL scrollbars globally across desktop & mobile while preserving smooth finger/wheel scrolling */
+  * {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  *::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
   }
 }
 
@@ -16,41 +30,25 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Signature Revolut electric royal-blue to obsidian vertical hero gradient (Screen 3) */
+/* Signature Revolut electric royal-blue to obsidian vertical hero gradient */
 .revolut-home-bg {
-  background: radial-gradient(120% 62% at 50% -8%, #3478ff 0%, #1d4ed8 32%, #0c1f7a 58%, #040714 82%, #000000 100%);
+  background: radial-gradient(125% 58% at 50% -10%, #3478ff 0%, #1d4ed8 32%, #0c1f7a 58%, #040714 82%, #000000 100%);
 }
 
-/* Deep royal-indigo metallic showcase background (Screen 2) */
-.revolut-card-bg {
-  background: radial-gradient(95% 58% at 50% 18%, #1a359e 0%, #0b1648 48%, #03050d 82%, #000000 100%);
-}
-
-/* Brushed metallic card sheen */
-.revolut-metal-sheen {
-  background-image: linear-gradient(
-    125deg,
-    rgba(255, 255, 255, 0.24) 0%,
-    rgba(255, 255, 255, 0.04) 36%,
-    rgba(255, 255, 255, 0.14) 55%,
-    rgba(0, 0, 0, 0.18) 100%
-  );
-}
-
-/* Subtle frosted glass cards */
+/* Calm frosted glass cards */
 .revolut-glass {
-  background: rgba(24, 28, 44, 0.62);
+  background: rgba(22, 26, 40, 0.58);
   backdrop-filter: blur(22px);
   -webkit-backdrop-filter: blur(22px);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.07);
 }
 
 .revolut-dock {
-  background: rgba(12, 14, 22, 0.88);
+  background: rgba(10, 12, 18, 0.9);
   backdrop-filter: blur(24px);
   -webkit-backdrop-filter: blur(24px);
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
-  padding-bottom: max(1rem, env(safe-area-inset-bottom));
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  padding-bottom: max(0.85rem, env(safe-area-inset-bottom));
 }
 
 .safe-top {
@@ -66,7 +64,6 @@
   animation: caretBlink 1s infinite;
 }
 
-/* Hide scrollbars cleanly inside horizontal pills & phone frames */
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }

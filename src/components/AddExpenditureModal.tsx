@@ -288,40 +288,31 @@ export const AddExpenditureModal: React.FC<AddExpenditureModalProps> = ({
 
             {/* Smart Category & Subcategory Linker Card */}
             <div className="rounded-[22px] bg-[#18181C] p-4">
-              {/* Live Auto-Route Breadcrumb */}
+              {/* Clean Grouped Breadcrumb (NO ugly dot-code badge!) */}
               <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2.5">
                   <div
-                    className="flex h-8 w-8 items-center justify-center rounded-full"
-                    style={{ backgroundColor: `${accentColor}28`, color: accentColor }}
+                    className="flex h-9 w-9 items-center justify-center rounded-full"
+                    style={{ backgroundColor: `${accentColor}26`, color: accentColor }}
                   >
                     {renderCategoryIcon(selectedCatObj?.icon || 'tag', 16)}
                   </div>
                   <div>
-                    <p className="text-[10px] font-semibold tracking-wide text-white/45 uppercase">
-                      Auto-linked category
-                    </p>
-                    <div className="flex items-center gap-1 text-sm font-bold text-white">
+                    <p className="text-[11px] font-medium text-white/45">Category</p>
+                    <div className="flex items-center gap-1.5 text-sm font-bold text-white">
                       <span>{mainCategory}</span>
                       {subcategory && (
                         <>
-                          <ArrowRight size={12} className="text-white/45" />
+                          <ArrowRight size={12} className="text-white/40" />
                           <span style={{ color: accentColor }}>{subcategory}</span>
                         </>
                       )}
                     </div>
                   </div>
                 </div>
-
-                <span
-                  className="rounded-full px-2.5 py-1 font-mono text-[11px] font-bold"
-                  style={{ backgroundColor: `${accentColor}24`, color: accentColor }}
-                >
-                  {fullPath}
-                </span>
               </div>
 
-              {/* Instant Subcategory Search (type "travel" -> links to Expenditure.Travel!) */}
+              {/* Instant Subcategory Search */}
               <div className="mt-3 flex items-center gap-2 rounded-full bg-[#24242A] px-3.5 py-2">
                 <Search size={14} className="text-white/50" />
                 <input
@@ -375,8 +366,8 @@ export const AddExpenditureModal: React.FC<AddExpenditureModalProps> = ({
                 </div>
               )}
 
-              {/* Grouped Quick-Link Subcategories (1 Tap -> Auto-Routes to Main.Sub!) */}
-              <div className="mt-3 max-h-44 space-y-2.5 overflow-y-auto pr-1">
+              {/* Grouped Quick-Link Subcategories — NO nested scrollbox; whole sheet scrolls smoothly by finger! */}
+              <div className="mt-3.5 space-y-3">
                 {mainCategories.map((m) => {
                   const children = filteredSubcategories.filter(
                     (s) => s.mainCategory === m.mainCategory

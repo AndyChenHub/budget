@@ -152,11 +152,11 @@ export const ExpendituresLedgerModal: React.FC<ExpendituresLedgerModalProps> = (
                       </div>
                       <div className="min-w-0">
                         <p className="truncate text-sm font-semibold text-white">{exp.title}</p>
-                        <p className="mt-0.5 truncate text-[11px] text-white/50">
-                          <span style={{ color: st.color }} className="font-semibold">
-                            {exp.fullPath}
+                        <p className="mt-0.5 truncate text-[11.5px] text-white/50">
+                          <span style={{ color: st.color }} className="font-medium">
+                            {exp.subcategory || exp.mainCategory}
                           </span>{' '}
-                          · {formatShortDate(exp.date)} · {exp.paidBy}
+                          · {exp.mainCategory} · {exp.paidBy} · {formatShortDate(exp.date)}
                         </p>
                       </div>
                     </div>

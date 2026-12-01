@@ -16,7 +16,6 @@ export type BreakdownSubTab = 'categories' | 'subcategories' | 'people';
 interface BreakdownScreenProps {
   state: AppState;
   initialTab?: BreakdownSubTab;
-  initialExpandedMain?: string | null;
   onOpenLimit: (targetId: string, title: string, currentLimit: number, spent: number) => void;
   onChangeSplitRule: (rule: '50/50' | 'Proportional') => Promise<void>;
   onUpdateMember: (
@@ -29,7 +28,6 @@ interface BreakdownScreenProps {
 interface DonutSlice {
   id: string;
   label: string;
-  sublabel: string;
   value: number;
   color: string;
 }
@@ -37,15 +35,14 @@ interface DonutSlice {
 export const BreakdownScreen: React.FC<BreakdownScreenProps> = ({
   state,
   initialTab = 'categories',
-  initialExpandedMain = null,
   onOpenLimit,
   onChangeSplitRule,
   onUpdateMember,
   onGoCategories,
 }) => {
   const [subTab, setSubTab] = useState<BreakdownSubTab>(initialTab);
-  const [expandedMain, setExpandedMain] = useState<string | null>(initialExpandedMain);
   const [selectedSliceId, setSelectedSliceId] = useState<string | null>(null);
+  const [expandedMains, setExpandedMains] = useState<Record<string, boolean>>({});
   const [editingMemberId, setEditingMemberId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const [editIncome, setEditIncome] = useState('');
@@ -56,10 +53,6 @@ export const BreakdownScreen: React.FC<BreakdownScreenProps> = ({
     setSubTab(initialTab);
     setSelectedSliceId(null);
   }, [initialTab]);
-
-  useEffect(() => {
-    if (initialExpandedMain) setExpandedMain(initialExpandedMain);
-  }, [initialExpandedMain]);
 
   const symbol = state.settings.CurrencySymbol || '$';
   const p1 = state.members[0];
@@ -83,44 +76,58 @@ export const BreakdownScreen: React.FC<BreakdownScreenProps> = ({
 
   const donutConfig = useMemo(() => {
     if (subTab === 'people') {
-      const slices: DonutSlice[] = state.members.map((m) => ({
-        id: m.id,
-        label: m.name,
-        sublabel: `Shared ${formatCompactMoney(m.sharedPaid, symbol)}`,
-        value: m.totalPaid,
-        color: m.accentColor,
-      }));
-      return { centerLabel: 'Total spend', total: state.summary.totalSpent, slices };
+      return {
+        centerLabel: 'Total spent',
+        total: state.summary.totalSpent,
+        slices: state.members.map<DonutSlice>((m) => ({
+          id: m.id,
+          label: m.name,
+          value: m.totalPaid,
+          color: m.accentColor,
+        })),
+      };
     }
 
     if (subTab === 'subcategories') {
-      const slices: DonutSlice[] = subCategories
-        .filter((s) => s.totalSpent > 0)
-        .map((s) => ({
-          id: s.id,
-          label: s.subcategory,
-          sublabel: s.fullPath,
-          value: s.totalSpent,
-          color: s.color,
-        }));
-      return { centerLabel: 'By subcategory', total: state.summary.totalSpent, slices };
+      return {
+        centerLabel: 'All subcategories',
+        total: state.summary.totalSpent,
+        slices: subCategories
+          .filter((s) => s.totalSpent > 0)
+          .map<DonutSlice>((s) => ({
+            id: s.id,
+            label: s.subcategory,
+            value: s.totalSpent,
+            color: s.color,
+          })),
+      };
     }
 
-    const slices: DonutSlice[] = mainCategories
-      .filter((m) => m.totalSpent > 0)
-      .map((m) => ({
-        id: m.id,
-        label: m.mainCategory,
-        sublabel: `${m.txCount} entries`,
-        value: m.totalSpent,
-        color: m.color,
-      }));
-    return { centerLabel: 'Total expenditure', total: state.summary.totalSpent, slices };
-  }, [state, subTab, mainCategories, subCategories, symbol]);
+    return {
+      centerLabel: 'Total spent',
+      total: state.summary.totalSpent,
+      slices: mainCategories
+        .filter((m) => m.totalSpent > 0)
+        .map<DonutSlice>((m) => ({
+          id: m.id,
+          label: m.mainCategory,
+          value: m.totalSpent,
+          color: m.color,
+        })),
+    };
+  }, [subTab, state.members, state.summary.totalSpent, mainCategories, subCategories]);
 
   const activeSlice = donutConfig.slices.find((s) => s.id === selectedSliceId);
-  const centerTitle = activeSlice ? activeSlice.label : donutConfig.centerLabel;
-  const centerAmount = activeSlice ? activeSlice.value : donutConfig.total;
+  const centerLabel = activeSlice ? activeSlice.label : donutConfig.centerLabel;
+  const centerValue = activeSlice ? activeSlice.value : donutConfig.total;
+
+  function isMainOpen(name: string) {
+    return expandedMains[name] ?? true;
+  }
+
+  function toggleMain(name: string) {
+    setExpandedMains((prev) => ({ ...prev, [name]: !(prev[name] ?? true) }));
+  }
 
   async function handleSaveMember(e: React.FormEvent) {
     e.preventDefault();
@@ -140,24 +147,23 @@ export const BreakdownScreen: React.FC<BreakdownScreenProps> = ({
 
   return (
     <div className="safe-top min-h-full bg-black px-4 pb-28 text-white">
-      {/* Header */}
-      <div className="flex items-center justify-between pt-1">
+      <div className="flex items-center justify-between">
         <h1 className="text-[28px] font-bold tracking-tight">Breakdown</h1>
         <button
           onClick={onGoCategories}
-          className="flex items-center gap-1.5 rounded-full bg-[#1C1C1E] px-3.5 py-1.5 text-xs font-semibold text-white/90 transition hover:bg-[#2C2C2E]"
+          className="flex items-center gap-1.5 rounded-full bg-[#1C1C1E] px-3.5 py-1.5 text-xs font-semibold text-white/85 transition hover:bg-[#2C2C2E]"
         >
-          <FolderTree size={13} /> Edit categories
+          <FolderTree size={13} /> Categories
         </button>
       </div>
 
-      {/* Segmented Tabs */}
+      {/* Clean Segmented Tabs */}
       <div className="mt-3.5 flex gap-1.5">
         {(
           [
-            ['categories', 'Main Categories'],
-            ['subcategories', 'Main.Sub'],
-            ['people', 'Per Person'],
+            ['categories', 'By Category'],
+            ['subcategories', 'Subcategories'],
+            ['people', 'People'],
           ] as [BreakdownSubTab, string][]
         ).map(([key, label]) => (
           <button
@@ -183,36 +189,28 @@ export const BreakdownScreen: React.FC<BreakdownScreenProps> = ({
           slices={donutConfig.slices}
           selectedId={selectedSliceId}
           onSelect={(id) => setSelectedSliceId(selectedSliceId === id ? null : id)}
-          centerLabel={centerTitle}
-          centerValue={formatCompactMoney(centerAmount, symbol)}
+          centerLabel={centerLabel}
+          centerValue={formatCompactMoney(centerValue, symbol)}
         />
       </div>
 
-      {/* TAB 1: MAIN CATEGORIES WITH EXPANDABLE SUBCATEGORIES */}
+      {/* TAB 1: GROUPED BY MAIN CATEGORY (e.g. Mortgage -> Repayment, Offset — ZERO dot-path noise!) */}
       {subTab === 'categories' && (
         <div className="mt-5 space-y-3">
           {mainCategories.map((main) => {
             const subs = subCategories.filter((s) => s.mainCategory === main.mainCategory);
-            const isOpen = expandedMain === main.mainCategory || expandedMain === null;
+            const open = isMainOpen(main.mainCategory);
             const pct = main.monthlyLimit > 0 ? Math.min(100, Math.round(main.pctUsed * 100)) : 0;
-            const share =
-              state.summary.totalSpent > 0
-                ? Math.round((main.totalSpent / state.summary.totalSpent) * 100)
-                : 0;
 
             return (
               <div
                 key={main.id}
-                className="overflow-hidden rounded-[22px] bg-[#141418] ring-1 ring-white/8"
+                className="overflow-hidden rounded-[22px] bg-[#141418] ring-1 ring-white/6"
               >
                 <div className="p-4">
                   <div className="flex items-center justify-between gap-2">
                     <button
-                      onClick={() =>
-                        setExpandedMain(
-                          expandedMain === main.mainCategory ? '__NONE__' : main.mainCategory
-                        )
-                      }
+                      onClick={() => toggleMain(main.mainCategory)}
                       className="flex min-w-0 flex-1 items-center gap-3 text-left"
                     >
                       <div
@@ -223,48 +221,32 @@ export const BreakdownScreen: React.FC<BreakdownScreenProps> = ({
                       </div>
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5">
-                          <p className="truncate text-[15px] font-bold text-white">
+                          <span className="truncate text-[15px] font-bold text-white">
                             {main.mainCategory}
-                          </p>
-                          {isOpen ? (
-                            <ChevronDown size={14} className="text-white/45" />
+                          </span>
+                          {open ? (
+                            <ChevronDown size={14} className="shrink-0 text-white/40" />
                           ) : (
-                            <ChevronRight size={14} className="text-white/45" />
+                            <ChevronRight size={14} className="shrink-0 text-white/40" />
                           )}
                         </div>
-                        <div className="mt-0.5 flex items-center gap-2 text-[11px] text-white/55">
-                          {p1 && (
-                            <span className="tabular-nums flex items-center gap-1">
-                              <span
-                                className="h-1.5 w-1.5 rounded-full"
-                                style={{ backgroundColor: p1.accentColor }}
-                              />
-                              {p1.name} {formatCompactMoney(main.person1Spent, symbol)}
-                            </span>
-                          )}
-                          {p2 && (
-                            <span className="tabular-nums flex items-center gap-1">
-                              <span
-                                className="h-1.5 w-1.5 rounded-full"
-                                style={{ backgroundColor: p2.accentColor }}
-                              />
-                              {p2.name} {formatCompactMoney(main.person2Spent, symbol)}
-                            </span>
-                          )}
-                        </div>
+                        <p className="tabular-nums mt-0.5 truncate text-[11.5px] text-white/50">
+                          {p1?.name} {formatCompactMoney(main.person1Spent, symbol)} · {p2?.name}{' '}
+                          {formatCompactMoney(main.person2Spent, symbol)}
+                        </p>
                       </div>
                     </button>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex shrink-0 items-center gap-2">
                       <div className="text-right">
                         <p className="tabular-nums text-[15px] font-bold text-white">
                           {formatCompactMoney(main.totalSpent, symbol)}
                         </p>
-                        <p className="tabular-nums text-[11px] text-white/50">
-                          {main.monthlyLimit > 0
-                            ? `${pct}% of ${formatCompactMoney(main.monthlyLimit, symbol)}`
-                            : `${share}% share`}
-                        </p>
+                        {main.monthlyLimit > 0 && (
+                          <p className="tabular-nums text-[11px] text-white/45">
+                            of {formatCompactMoney(main.monthlyLimit, symbol)}
+                          </p>
+                        )}
                       </div>
                       <button
                         onClick={() =>
@@ -275,8 +257,8 @@ export const BreakdownScreen: React.FC<BreakdownScreenProps> = ({
                             main.totalSpent
                           )
                         }
-                        title={`Set limit for ${main.mainCategory}`}
-                        className="flex h-8 w-8 items-center justify-center rounded-full bg-white/8 text-white/70 hover:bg-white/16"
+                        aria-label={`Set limit for ${main.mainCategory}`}
+                        className="flex h-8 w-8 items-center justify-center rounded-full bg-white/8 text-white/65 hover:bg-white/16"
                       >
                         <SlidersHorizontal size={13} />
                       </button>
@@ -301,16 +283,16 @@ export const BreakdownScreen: React.FC<BreakdownScreenProps> = ({
                   )}
                 </div>
 
-                {/* Nested Subcategory Breakdown Rows */}
-                {isOpen && subs.length > 0 && (
-                  <div className="border-t border-white/6 bg-black/30 px-4 py-2 divide-y divide-white/6">
+                {/* Clean Nested Subcategories (Just "Repayment", "Travel", etc. — grouped by parent!) */}
+                {open && subs.length > 0 && (
+                  <div className="border-t border-white/6 bg-black/30 px-4 py-1.5 divide-y divide-white/5">
                     {subs.map((sub) => (
                       <button
                         key={sub.id}
                         onClick={() =>
                           onOpenLimit(
                             sub.id,
-                            `${sub.fullPath} limit`,
+                            `${sub.subcategory} limit`,
                             sub.monthlyLimit,
                             sub.totalSpent
                           )
@@ -319,47 +301,29 @@ export const BreakdownScreen: React.FC<BreakdownScreenProps> = ({
                       >
                         <div className="flex min-w-0 items-center gap-2.5">
                           <span
-                            className="h-2.5 w-2.5 shrink-0 rounded-full"
+                            className="h-2 w-2 shrink-0 rounded-full"
                             style={{ backgroundColor: sub.color }}
                           />
                           <div className="min-w-0">
-                            <p className="truncate text-xs font-semibold text-white">
-                              {sub.subcategory}{' '}
-                              <span className="font-mono text-[10px] font-normal text-sky-300/75">
-                                {sub.fullPath}
-                              </span>
+                            <p className="truncate text-[13.5px] font-semibold text-white">
+                              {sub.subcategory}
                             </p>
-                            <p className="tabular-nums text-[10.5px] text-white/45">
+                            <p className="tabular-nums text-[11px] text-white/45">
                               {p1?.name} {formatCompactMoney(sub.person1Spent, symbol)} · {p2?.name}{' '}
                               {formatCompactMoney(sub.person2Spent, symbol)}
                             </p>
                           </div>
                         </div>
+
                         <div className="ml-2 shrink-0 text-right">
-                          <p className="tabular-nums text-xs font-bold text-white">
+                          <p className="tabular-nums text-[13.5px] font-semibold text-white">
                             {formatCompactMoney(sub.totalSpent, symbol)}
-                            {sub.monthlyLimit > 0 && (
-                              <span className="font-normal text-white/45">
-                                {' '}
-                                / {formatCompactMoney(sub.monthlyLimit, symbol)}
-                              </span>
-                            )}
                           </p>
-                          <p
-                            className={`text-[10px] font-semibold ${
-                              sub.status === 'Over Budget'
-                                ? 'text-rose-400'
-                                : sub.status === 'Near Limit'
-                                ? 'text-amber-400'
-                                : 'text-emerald-400'
-                            }`}
-                          >
-                            {sub.monthlyLimit > 0
-                              ? sub.remaining >= 0
-                                ? `${formatCompactMoney(sub.remaining, symbol)} left`
-                                : `${formatCompactMoney(Math.abs(sub.remaining), symbol)} over`
-                              : `${sub.txCount} ${sub.txCount === 1 ? 'entry' : 'entries'}`}
-                          </p>
+                          {sub.monthlyLimit > 0 && (
+                            <p className="tabular-nums text-[10.5px] text-white/45">
+                              of {formatCompactMoney(sub.monthlyLimit, symbol)}
+                            </p>
+                          )}
                         </div>
                       </button>
                     ))}
@@ -371,49 +335,43 @@ export const BreakdownScreen: React.FC<BreakdownScreenProps> = ({
         </div>
       )}
 
-      {/* TAB 2: ALL SUBCATEGORIES FLAT MAIN.SUB MATRIX */}
+      {/* TAB 2: ALL SUBCATEGORIES RANKED CLEANLY */}
       {subTab === 'subcategories' && (
-        <div className="mt-5 rounded-[22px] bg-[#141418] p-3">
-          <div className="divide-y divide-white/6">
-            {subCategories.map((sub) => {
-              const share =
-                state.summary.totalSpent > 0
-                  ? Math.round((sub.totalSpent / state.summary.totalSpent) * 100)
-                  : 0;
-              return (
-                <button
-                  key={sub.id}
-                  onClick={() =>
-                    onOpenLimit(sub.id, `${sub.fullPath} limit`, sub.monthlyLimit, sub.totalSpent)
-                  }
-                  className="flex w-full items-center justify-between py-3 text-left transition hover:opacity-90"
-                >
-                  <div className="flex min-w-0 items-center gap-3">
-                    <div
-                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full"
-                      style={{ backgroundColor: `${sub.color}28`, color: sub.color }}
-                    >
-                      {renderCategoryIcon(sub.icon, 16)}
-                    </div>
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold text-white">{sub.subcategory}</p>
-                      <p className="truncate font-mono text-[11px] text-sky-300/80">
-                        {sub.fullPath}
-                      </p>
-                    </div>
+        <div className="mt-5 rounded-[22px] bg-[#141418] px-3 py-1 divide-y divide-white/6">
+          {subCategories.map((sub) => {
+            const sharePct =
+              state.summary.totalSpent > 0
+                ? Math.round((sub.totalSpent / state.summary.totalSpent) * 100)
+                : 0;
+            return (
+              <button
+                key={sub.id}
+                onClick={() =>
+                  onOpenLimit(sub.id, `${sub.subcategory} limit`, sub.monthlyLimit, sub.totalSpent)
+                }
+                className="flex w-full items-center justify-between py-3 text-left transition hover:opacity-90"
+              >
+                <div className="flex items-center gap-3">
+                  <div
+                    className="flex h-9 w-9 items-center justify-center rounded-full"
+                    style={{ backgroundColor: `${sub.color}26`, color: sub.color }}
+                  >
+                    {renderCategoryIcon(sub.icon, 16)}
                   </div>
-                  <div className="ml-3 shrink-0 text-right">
-                    <p className="tabular-nums text-sm font-bold text-white">
-                      {formatCompactMoney(sub.totalSpent, symbol)}
-                    </p>
-                    <p className="tabular-nums text-[11px] text-white/45">
-                      {share}% · {sub.txCount} {sub.txCount === 1 ? 'item' : 'items'}
-                    </p>
+                  <div>
+                    <p className="text-sm font-semibold text-white">{sub.subcategory}</p>
+                    <p className="text-xs text-white/45">{sub.mainCategory}</p>
                   </div>
-                </button>
-              );
-            })}
-          </div>
+                </div>
+                <div className="text-right">
+                  <p className="tabular-nums text-sm font-bold text-white">
+                    {formatCompactMoney(sub.totalSpent, symbol)}
+                  </p>
+                  <p className="tabular-nums text-[11px] text-white/45">{sharePct}%</p>
+                </div>
+              </button>
+            );
+          })}
         </div>
       )}
 
@@ -423,10 +381,8 @@ export const BreakdownScreen: React.FC<BreakdownScreenProps> = ({
           <div className="rounded-[22px] bg-gradient-to-br from-[#192865] to-[#131524] p-4 ring-1 ring-white/10">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <Users size={16} className="text-sky-400" />
-                <span className="text-xs font-semibold tracking-wide text-white/75 uppercase">
-                  Fair-Share Settlement
-                </span>
+                <Users size={15} className="text-sky-400" />
+                <span className="text-xs font-semibold text-white/75">Shared split</span>
               </div>
               <div className="flex rounded-full bg-black/40 p-0.5 text-[11px] font-semibold">
                 {(['50/50', 'Proportional'] as const).map((rule) => (
@@ -447,28 +403,18 @@ export const BreakdownScreen: React.FC<BreakdownScreenProps> = ({
 
             <p className="mt-3 text-xl font-bold text-white">{state.summary.settlementText}</p>
             <p className="mt-1 text-xs text-white/60">
-              Shared expenditure pool:{' '}
-              <span className="font-semibold text-white">
-                {formatMoney(state.summary.sharedSpend, symbol)}
-              </span>{' '}
-              ({state.settings.SplitRule === 'Proportional'
-                ? 'split proportionally by monthly income'
-                : 'split evenly 50/50'})
+              Shared total: {formatMoney(state.summary.sharedSpend, symbol)}
             </p>
           </div>
 
           {state.members.map((m) => {
             const trueCost = m.personalSpend + m.fairShare;
-            const allowancePct =
-              m.personalAllowance > 0
-                ? Math.min(100, Math.round((m.personalSpend / m.personalAllowance) * 100))
-                : 0;
             return (
               <div key={m.id} className="rounded-[22px] bg-[#141418] p-4">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-3">
                     <div
-                      className="flex h-11 w-11 items-center justify-center rounded-full text-sm font-bold text-black"
+                      className="flex h-10 w-10 items-center justify-center rounded-full text-sm font-bold text-black"
                       style={{ backgroundColor: m.accentColor }}
                     >
                       {m.initials}
@@ -476,7 +422,6 @@ export const BreakdownScreen: React.FC<BreakdownScreenProps> = ({
                     <div>
                       <p className="text-base font-bold text-white">{m.name}</p>
                       <p className="text-xs text-white/50">
-                        Income {formatCompactMoney(m.monthlyIncome, symbol)} ·{' '}
                         {Math.round(m.splitWeight * 100)}% split share
                       </p>
                     </div>
@@ -488,33 +433,17 @@ export const BreakdownScreen: React.FC<BreakdownScreenProps> = ({
                       setEditIncome(String(m.monthlyIncome));
                       setEditAllowance(String(m.personalAllowance));
                     }}
+                    aria-label={`Edit ${m.name}`}
                     className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-white/75 hover:bg-white/18"
-                    title={`Edit ${m.name}`}
                   >
                     <Edit3 size={14} />
                   </button>
                 </div>
 
-                <div className="mt-4 grid grid-cols-3 gap-2">
-                  <MiniStat label="Total Paid" value={formatCompactMoney(m.totalPaid, symbol)} />
-                  <MiniStat label="Shared Paid" value={formatCompactMoney(m.sharedPaid, symbol)} />
+                <div className="mt-3.5 grid grid-cols-3 gap-2">
+                  <MiniStat label="Paid" value={formatCompactMoney(m.totalPaid, symbol)} />
+                  <MiniStat label="Shared" value={formatCompactMoney(m.sharedPaid, symbol)} />
                   <MiniStat label="True Cost" value={formatCompactMoney(trueCost, symbol)} />
-                </div>
-
-                <div className="mt-3.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-white/60">Personal spend allowance</span>
-                    <span className="tabular-nums font-semibold">
-                      {formatCompactMoney(m.personalSpend, symbol)} /{' '}
-                      {formatCompactMoney(m.personalAllowance, symbol)}
-                    </span>
-                  </div>
-                  <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-white/10">
-                    <div
-                      className="h-full rounded-full"
-                      style={{ width: `${allowancePct}%`, backgroundColor: m.accentColor }}
-                    />
-                  </div>
                 </div>
               </div>
             );
@@ -545,7 +474,7 @@ export const BreakdownScreen: React.FC<BreakdownScreenProps> = ({
             </div>
             <div className="space-y-3">
               <div>
-                <label className="text-xs font-medium text-white/60">Name</label>
+                <label className="text-xs text-white/60">Name</label>
                 <input
                   required
                   value={editName}
@@ -555,9 +484,7 @@ export const BreakdownScreen: React.FC<BreakdownScreenProps> = ({
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="text-xs font-medium text-white/60">
-                    Monthly Income ({symbol})
-                  </label>
+                  <label className="text-xs text-white/60">Monthly Income ({symbol})</label>
                   <input
                     type="number"
                     min="0"
@@ -567,9 +494,7 @@ export const BreakdownScreen: React.FC<BreakdownScreenProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="text-xs font-medium text-white/60">
-                    Personal Allowance ({symbol})
-                  </label>
+                  <label className="text-xs text-white/60">Personal Cap ({symbol})</label>
                   <input
                     type="number"
                     min="0"
@@ -607,7 +532,7 @@ const SegmentedDonut: React.FC<{
   centerLabel: string;
   centerValue: string;
 }> = ({ slices, selectedId, onSelect, centerLabel, centerValue }) => {
-  const size = 212;
+  const size = 204;
   const strokeWidth = 14;
   const radius = (size - strokeWidth) / 2 - 6;
   const circumference = 2 * Math.PI * radius;
@@ -657,10 +582,10 @@ const SegmentedDonut: React.FC<{
       </svg>
 
       <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-6 text-center">
-        <span className="max-w-[130px] truncate text-xs font-medium text-white/55">
+        <span className="max-w-[125px] truncate text-xs font-medium text-white/55">
           {centerLabel}
         </span>
-        <span className="tabular-nums mt-1 text-[27px] leading-tight font-bold tracking-tight text-white">
+        <span className="tabular-nums mt-1 text-[26px] leading-tight font-bold tracking-tight text-white">
           {centerValue}
         </span>
       </div>

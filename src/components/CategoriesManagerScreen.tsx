@@ -5,7 +5,6 @@ import {
   Trash2,
   X,
   FolderPlus,
-  CornerDownRight,
   Check,
 } from 'lucide-react';
 import type { AppState, CategoryItem } from '../types';
@@ -105,7 +104,7 @@ export const CategoriesManagerScreen: React.FC<CategoriesManagerScreenProps> = (
     setBusy(true);
     try {
       if (modal.type === 'create-main') {
-        if (!mainName.trim()) throw new Error('Enter a main category name');
+        if (!mainName.trim()) throw new Error('Enter a category name');
         await onCreateCategory({
           kind: 'Main',
           mainCategory: mainName.trim(),
@@ -150,42 +149,23 @@ export const CategoriesManagerScreen: React.FC<CategoriesManagerScreenProps> = (
     }
   }
 
-  const livePathPreview =
-    modal?.type === 'create-main'
-      ? mainName.trim() || 'Category'
-      : modal?.type === 'create-sub'
-      ? `${mainName || modal.parentMain}.${subName.trim() || 'Subcategory'}`
-      : modal?.item.kind === 'Sub'
-      ? `${mainName.trim() || modal.item.mainCategory}.${subName.trim() || modal.item.subcategory}`
-      : mainName.trim() || modal?.item.mainCategory || '';
-
   return (
     <div className="safe-top min-h-full bg-black px-4 pb-28 text-white">
       <div className="flex items-center justify-between pt-1">
         <div>
           <h1 className="text-[28px] font-bold tracking-tight">Categories</h1>
-          <p className="text-xs text-white/50">
-            Custom main categories &amp; Main.Sub subcategories
-          </p>
+          <p className="text-xs text-white/50">Group subcategories under any category</p>
         </div>
         <button
           onClick={openCreateMain}
-          className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-white px-3.5 py-2 text-xs font-bold text-black transition hover:bg-white/90 active:scale-95"
+          className="flex items-center gap-1.5 rounded-full bg-white px-3.5 py-2 text-xs font-bold text-black transition hover:bg-white/90 active:scale-95"
         >
           <FolderPlus size={14} /> New Main
         </button>
       </div>
 
-      {/* Explainer Tip Banner */}
-      <div className="mt-4 rounded-2xl bg-[#13192D] px-4 py-3 text-xs text-sky-200/90 ring-1 ring-sky-500/25">
-        Link any expenditure to a subcategory like{' '}
-        <span className="font-mono font-bold text-white">Travel</span> and it automatically rolls up
-        into <span className="font-mono font-bold text-sky-300">Expenditure.Travel</span> and{' '}
-        <span className="font-bold text-white">Expenditure</span>.
-      </div>
-
-      {/* Main Category Cards + Nested Subcategories */}
-      <div className="mt-4 space-y-4">
+      {/* Clean Grouped Categories (NO dot-path noise like Mortgage.Repayment!) */}
+      <div className="mt-5 space-y-4">
         {mainCategories.map((main) => {
           const subs = state.categories.filter(
             (c) => c.kind === 'Sub' && c.mainCategory === main.mainCategory
@@ -193,7 +173,7 @@ export const CategoriesManagerScreen: React.FC<CategoriesManagerScreenProps> = (
           return (
             <div
               key={main.id}
-              className="overflow-hidden rounded-[22px] bg-[#151519] ring-1 ring-white/8"
+              className="overflow-hidden rounded-[22px] bg-[#141418] ring-1 ring-white/6"
             >
               {/* Main Header */}
               <div className="flex items-center justify-between p-4">
@@ -206,11 +186,11 @@ export const CategoriesManagerScreen: React.FC<CategoriesManagerScreenProps> = (
                   </div>
                   <div className="min-w-0">
                     <p className="truncate text-[16px] font-bold text-white">{main.mainCategory}</p>
-                    <p className="tabular-nums text-xs text-white/50">
-                      Spent {formatCompactMoney(main.totalSpent, symbol)}
+                    <p className="tabular-nums text-xs text-white/45">
+                      {formatCompactMoney(main.totalSpent, symbol)}
                       {main.monthlyLimit > 0
-                        ? ` / ${formatCompactMoney(main.monthlyLimit, symbol)}`
-                        : ' · No limit'}
+                        ? ` of ${formatCompactMoney(main.monthlyLimit, symbol)}`
+                        : ' spent'}
                     </p>
                   </div>
                 </div>
@@ -233,37 +213,33 @@ export const CategoriesManagerScreen: React.FC<CategoriesManagerScreenProps> = (
                 </div>
               </div>
 
-              {/* Child Subcategories */}
-              <div className="border-t border-white/6 bg-black/30 px-3 py-2">
+              {/* Clean Child Subcategories — simply "Repayment", "Offset", "Travel", "Groceries" */}
+              <div className="border-t border-white/6 bg-black/30 px-4 py-1.5">
                 {subs.length === 0 ? (
-                  <p className="px-2 py-2 text-xs text-white/40">
-                    No subcategories yet — tap <strong className="text-white/70">+ Sub</strong> to
-                    add one.
+                  <p className="py-2.5 text-xs text-white/40">
+                    No subcategories yet — tap <strong className="text-white/70">+ Sub</strong> to add one.
                   </p>
                 ) : (
                   <div className="divide-y divide-white/5">
                     {subs.map((sub) => (
                       <div
                         key={sub.id}
-                        className="flex items-center justify-between py-2.5 px-1"
+                        className="flex items-center justify-between py-2.5"
                       >
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <CornerDownRight size={13} className="shrink-0 text-white/30" />
+                        <button
+                          onClick={() => openEdit(sub)}
+                          className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                        >
                           <div
-                            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full"
-                            style={{ backgroundColor: `${sub.color}28`, color: sub.color }}
+                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full"
+                            style={{ backgroundColor: `${sub.color}26`, color: sub.color }}
                           >
-                            {renderCategoryIcon(sub.icon, 13)}
+                            {renderCategoryIcon(sub.icon, 14)}
                           </div>
-                          <div className="min-w-0">
-                            <p className="truncate text-xs font-bold text-white">
-                              {sub.subcategory}
-                            </p>
-                            <p className="truncate font-mono text-[10px] text-white/45">
-                              {sub.fullPath}
-                            </p>
-                          </div>
-                        </div>
+                          <p className="truncate text-[14px] font-semibold text-white">
+                            {sub.subcategory}
+                          </p>
+                        </button>
 
                         <div className="flex items-center gap-2">
                           <div className="text-right">
@@ -272,24 +248,16 @@ export const CategoriesManagerScreen: React.FC<CategoriesManagerScreenProps> = (
                             </p>
                             {sub.monthlyLimit > 0 && (
                               <p className="tabular-nums text-[10px] text-white/40">
-                                / {formatCompactMoney(sub.monthlyLimit, symbol)}
+                                of {formatCompactMoney(sub.monthlyLimit, symbol)}
                               </p>
                             )}
                           </div>
                           <button
                             onClick={() => onOpenAddWithCategory(sub.fullPath)}
-                            aria-label={`Log spend to ${sub.fullPath}`}
+                            aria-label={`Log spend to ${sub.subcategory}`}
                             className="flex h-7 w-7 items-center justify-center rounded-full bg-white/10 text-white/80 hover:bg-white/20"
-                            title={`Log spend to ${sub.fullPath}`}
                           >
                             <Plus size={13} />
-                          </button>
-                          <button
-                            onClick={() => openEdit(sub)}
-                            aria-label={`Edit ${sub.fullPath}`}
-                            className="flex h-7 w-7 items-center justify-center rounded-full bg-white/6 text-white/60 hover:bg-white/14 hover:text-white"
-                          >
-                            <Edit3 size={12} />
                           </button>
                         </div>
                       </div>
@@ -302,7 +270,7 @@ export const CategoriesManagerScreen: React.FC<CategoriesManagerScreenProps> = (
         })}
       </div>
 
-      {/* Create / Edit Category or Subcategory Modal */}
+      {/* Create / Edit Modal */}
       {modal && (
         <div
           className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 backdrop-blur-sm sm:items-center"
@@ -321,10 +289,15 @@ export const CategoriesManagerScreen: React.FC<CategoriesManagerScreenProps> = (
                     : modal.type === 'create-sub'
                     ? 'New Subcategory'
                     : modal.item.kind === 'Main'
-                    ? 'Edit Main Category'
+                    ? 'Edit Category'
                     : 'Edit Subcategory'}
                 </h3>
-                <p className="mt-0.5 font-mono text-xs text-sky-300">{livePathPreview}</p>
+                {(modal.type === 'create-sub' ||
+                  (modal.type === 'edit' && modal.item.kind === 'Sub')) && (
+                  <p className="text-xs text-white/50">
+                    Grouped under <span className="font-semibold text-sky-300">{mainName}</span>
+                  </p>
+                )}
               </div>
               <button
                 type="button"
@@ -336,10 +309,9 @@ export const CategoriesManagerScreen: React.FC<CategoriesManagerScreenProps> = (
             </div>
 
             <div className="space-y-3.5">
-              {/* Parent / Main Category Field */}
               {modal.type === 'create-main' || (modal.type === 'edit' && modal.item.kind === 'Main') ? (
                 <div>
-                  <label className="text-xs font-medium text-white/60">Main Category Name</label>
+                  <label className="text-xs font-medium text-white/60">Category Name</label>
                   <input
                     required
                     autoFocus
@@ -352,7 +324,7 @@ export const CategoriesManagerScreen: React.FC<CategoriesManagerScreenProps> = (
               ) : (
                 <>
                   <div>
-                    <label className="text-xs font-medium text-white/60">Parent Main Category</label>
+                    <label className="text-xs font-medium text-white/60">Group Under</label>
                     <select
                       value={mainName}
                       onChange={(e) => setMainName(e.target.value)}
@@ -382,7 +354,7 @@ export const CategoriesManagerScreen: React.FC<CategoriesManagerScreenProps> = (
 
               <div>
                 <label className="text-xs font-medium text-white/60">
-                  Monthly Budget Limit ({symbol}, optional — 0 for no cap)
+                  Monthly Limit ({symbol}, optional)
                 </label>
                 <input
                   type="number"
@@ -394,7 +366,6 @@ export const CategoriesManagerScreen: React.FC<CategoriesManagerScreenProps> = (
                 />
               </div>
 
-              {/* Color Swatches */}
               <div>
                 <label className="text-xs font-medium text-white/60">Color</label>
                 <div className="mt-2 flex flex-wrap gap-2.5">
@@ -412,7 +383,6 @@ export const CategoriesManagerScreen: React.FC<CategoriesManagerScreenProps> = (
                 </div>
               </div>
 
-              {/* Icon Picker */}
               <div>
                 <label className="text-xs font-medium text-white/60">Icon</label>
                 <div className="mt-2 grid grid-cols-7 gap-2">

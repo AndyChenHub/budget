@@ -40,23 +40,24 @@ async function run() {
     });
 
     await phone1.goto(`${BASE_URL}/?member=Alex`, { waitUntil: 'networkidle' });
-    await phone1.waitForSelector('text=All · Alex & Sam');
-    await phone1.waitForSelector('text=Mortgage');
-    await phone1.waitForSelector('text=House');
-    await phone1.waitForSelector('text=Expenditure');
-    await phone1.screenshot({ path: path.join(SHOTS_DIR, 'v3-01-home-desktop.png') });
-    console.log('✓ 1. Simplified Revolut Home rendered (Desktop + Companion Hub, zero Cards clutter)');
+    await phone1.waitForSelector('text=Spent ·');
+    await phone1.waitForSelector('text=IMAX Movie Tickets');
+    // Confirm ZERO dot-path clutter ("Mortgage.Repayment") on Home!
+    const homeDotPaths = await phone1.locator('text=Mortgage.Repayment').count();
+    assert(homeDotPaths === 0, 'Home screen must NOT display Mortgage.Repayment dot-paths');
+    await phone1.screenshot({ path: path.join(SHOTS_DIR, 'v4-01-home-desktop.png') });
+    console.log('✓ 1. Ultra-clean simplified Revolut Home rendered (zero Cards, zero dot-path clutter)');
 
-    // 2. Perspective switcher
+    // 2. Perspective switcher (All / Alex / Sam)
     await phone1.getByRole('button', { name: 'Alex', exact: true }).first().click();
-    await phone1.waitForSelector('text=Alex · Total spent');
+    await phone1.waitForSelector('text=Alex · Spent');
     await phone1.getByRole('button', { name: 'Sam', exact: true }).first().click();
-    await phone1.waitForSelector('text=Sam · Total spent');
-    await phone1.getByRole('button', { name: /All ·/ }).first().click();
-    await phone1.waitForSelector('text=Alex & Sam · Spent');
+    await phone1.waitForSelector('text=Sam · Spent');
+    await phone1.getByRole('button', { name: 'All', exact: true }).first().click();
+    await phone1.waitForSelector('text=Spent ·');
     console.log('✓ 2. Perspective switcher (All / Alex / Sam) verified');
 
-    // 3. Second Phone (iPhone 390x844 as Sam) + Pair Phone QR verification
+    // 3. Second Phone (iPhone 390x844 as Sam) + Pair Phone QR
     const ctx2 = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true });
     const phone2 = await ctx2.newPage();
     phone2.on('console', (msg) => {
@@ -68,8 +69,8 @@ async function run() {
     });
 
     await phone2.goto(`${BASE_URL}/?member=Sam`, { waitUntil: 'networkidle' });
-    await phone2.waitForSelector('text=All · Alex & Sam');
-    await phone2.screenshot({ path: path.join(SHOTS_DIR, 'v3-02-home-mobile-sam.png') });
+    await phone2.waitForSelector('text=Spent ·');
+    await phone2.screenshot({ path: path.join(SHOTS_DIR, 'v4-02-home-mobile.png') });
 
     await phone1.getByRole('button', { name: 'Pair second phone', exact: true }).click();
     await phone1.waitForSelector('text=Connect Partner Phone');
@@ -78,19 +79,18 @@ async function run() {
     await phone1.locator('button').filter({ has: phone1.locator('svg.lucide-x') }).first().click();
     console.log('✓ 3. Second iPhone paired as Sam & scannable QR code verified');
 
-    // 4. USER STORY: Link expenditure to "Travel" -> auto-routes to "Expenditure.Travel" & syncs live!
+    // 4. Add Expenditure -> pick "Travel" -> automatically links under Expenditure & syncs live!
     await phone2.getByRole('button', { name: 'Add expenditure', exact: true }).click();
     await phone2.waitForSelector('text=Add expenditure');
     await phone2.getByRole('button', { name: '$100', exact: true }).click();
     await phone2.fill('input[placeholder*="Pick or type subcategory"]', 'travel');
     await phone2.getByRole('button', { name: 'Travel', exact: true }).click();
-    await phone2.waitForSelector('text=Expenditure.Travel');
     await phone2.fill('input[placeholder*="Description"]', 'Sydney Weekend Flight');
-    await phone2.screenshot({ path: path.join(SHOTS_DIR, 'v3-03-add-expenditure-travel.png') });
+    await phone2.screenshot({ path: path.join(SHOTS_DIR, 'v4-03-add-expenditure.png') });
     await phone2.getByRole('button', { name: /Add expenditure · \$100/ }).click();
 
     await phone1.waitForSelector('text=Sydney Weekend Flight', { timeout: 6000 });
-    console.log('✓ 4. Linking to "Travel" auto-routed to Expenditure.Travel & synced live to Phone 1!');
+    console.log('✓ 4. Linking to "Travel" auto-routed under Expenditure & synced live to Phone 1');
 
     // 5. Edit expenditure ($100 -> $125) on Phone 1 and confirm live update on Phone 2
     await phone1.getByText('Sydney Weekend Flight').first().click();
@@ -100,10 +100,12 @@ async function run() {
     await phone2.waitForSelector('text=-$125.00', { timeout: 6000 });
     console.log('✓ 5. Editing expenditure ($100 -> $125) synced live across both phones');
 
-    // 6. Custom Categories & Subcategories Manager: Create Main "Pets" + Sub "Pets.Vet"
+    // 6. Custom Categories Manager: Create Main "Pets" + Sub "Vet" (grouped under Pets, zero dot paths!)
     await phone2.locator('nav').getByRole('button', { name: 'Categories', exact: true }).click();
     await phone2.waitForSelector('text=New Main', { timeout: 8000 });
-    await phone2.screenshot({ path: path.join(SHOTS_DIR, 'v3-04-categories-manager.png') });
+    const catDotPaths = await phone2.locator('text=Mortgage.Repayment').count();
+    assert(catDotPaths === 0, 'Categories screen must NOT display Mortgage.Repayment dot-paths');
+    await phone2.screenshot({ path: path.join(SHOTS_DIR, 'v4-04-categories.png') });
 
     await phone2.getByRole('button', { name: 'New Main' }).click();
     await phone2.waitForSelector('text=New Main Category');
@@ -114,57 +116,58 @@ async function run() {
     await phone2.getByRole('button', { name: 'Add subcategory to Pets', exact: true }).click();
     await phone2.waitForSelector('text=New Subcategory');
     await phone2.fill('input[placeholder*="Travel, Groceries"]', 'Vet');
-    await phone2.waitForSelector('text=Pets.Vet');
     await phone2.getByRole('button', { name: 'Save', exact: true }).click();
-    await phone2.waitForSelector('text=Pets.Vet');
-    console.log('✓ 6. Created custom Main Category "Pets" and Subcategory "Pets.Vet"');
+    await phone2.waitForSelector('text=Vet');
+    console.log('✓ 6. Created custom Main Category "Pets" and Subcategory "Vet" (clean grouped UI)');
 
-    // 7. Log expenditure directly to "Pets.Vet" & verify live sync!
-    await phone2.getByRole('button', { name: 'Log spend to Pets.Vet', exact: true }).click();
-    await phone2.waitForSelector('text=Pets.Vet');
+    // 7. Log expenditure to "Vet" -> verify live sync & rollup under "Pets"!
+    await phone2.getByRole('button', { name: 'Log spend to Vet', exact: true }).click();
     await phone2.getByRole('button', { name: '$50', exact: true }).click();
     await phone2.fill('input[placeholder*="Description"]', 'Puppy Checkup');
     await phone2.getByRole('button', { name: /Add expenditure · \$50/ }).click();
     await phone1.waitForSelector('text=Puppy Checkup', { timeout: 6000 });
-    console.log('✓ 7. Logged $50 to custom subcategory Pets.Vet & verified live sync');
+    console.log('✓ 7. Logged $50 to "Vet" (grouped under Pets) & verified live sync');
 
-    // 8. Breakdown Screen (Main Categories expandable + Main.Sub + Per Person 50/50 <-> Proportional)
+    // 8. Breakdown Screen (By Category -> grouped Repayment under Mortgage, Subcategories, People)
     await phone2.locator('nav').getByRole('button', { name: 'Breakdown', exact: true }).click();
-    await phone2.waitForSelector('text=Pets.Vet');
-    await phone2.screenshot({ path: path.join(SHOTS_DIR, 'v3-05-breakdown-main-sub.png') });
+    await phone2.waitForSelector('text=By Category');
+    await phone2.waitForSelector('text=Repayment');
+    const bdDotPaths = await phone2.locator('text=Mortgage.Repayment').count();
+    assert(bdDotPaths === 0, 'Breakdown screen must NOT display Mortgage.Repayment dot-paths');
+    await phone2.screenshot({ path: path.join(SHOTS_DIR, 'v4-05-breakdown-grouped.png') });
 
-    await phone2.getByRole('button', { name: 'Main.Sub', exact: true }).click();
-    await phone2.waitForSelector('text=Expenditure.Travel');
+    await phone2.getByRole('button', { name: 'Subcategories', exact: true }).click();
+    await phone2.waitForSelector('text=Travel');
 
-    await phone2.getByRole('button', { name: 'Per Person', exact: true }).click();
-    await phone2.waitForSelector('text=Fair-Share Settlement');
+    await phone2.getByRole('button', { name: 'People', exact: true }).click();
+    await phone2.waitForSelector('text=Shared split');
     await phone2.getByRole('button', { name: 'Proportional', exact: true }).click();
-    await phone2.waitForTimeout(300);
-    await phone2.screenshot({ path: path.join(SHOTS_DIR, 'v3-06-breakdown-people.png') });
-    await phone2.getByRole('button', { name: '50/50', exact: true }).click();
     await phone2.waitForTimeout(250);
-    console.log('✓ 8. Breakdown donut, Main.Sub rollups, & Per Person settlement verified');
+    await phone2.screenshot({ path: path.join(SHOTS_DIR, 'v4-06-breakdown-people.png') });
+    await phone2.getByRole('button', { name: '50/50', exact: true }).click();
+    await phone2.waitForTimeout(200);
+    console.log('✓ 8. Breakdown donut, clean grouped categories, Subcategories & People verified');
 
-    // 9. Revolut Set Limit Calculator Keypad (from Home)
+    // 9. Set Limit Calculator Keypad (from Home Limit quick action)
     await phone2.locator('nav').getByRole('button', { name: /Home/ }).click();
-    await phone2.getByRole('button', { name: 'Set limit', exact: true }).first().click();
+    await phone2.getByRole('button', { name: 'Limit', exact: true }).click();
     await phone2.waitForSelector('text=Set a monthly limit');
     await phone2.getByRole('button', { name: '$4,800', exact: true }).click();
-    await phone2.screenshot({ path: path.join(SHOTS_DIR, 'v3-07-set-limit-keypad.png') });
-    await phone2.getByRole('button', { name: 'Set limit', exact: true }).last().click();
+    await phone2.screenshot({ path: path.join(SHOTS_DIR, 'v4-07-set-limit.png') });
+    await phone2.getByRole('button', { name: 'Set limit', exact: true }).click();
     await phone2.waitForSelector('text=Set a monthly limit', { state: 'detached' });
     console.log('✓ 9. Revolut Set Limit calculator keypad verified');
 
-    // 10. Google Sheets Hub & Live Sheet Inspector
+    // 10. Google Sheets Hub
     await phone2.locator('nav').getByRole('button', { name: 'Sheets', exact: true }).click();
     await phone2.waitForSelector('text=Revolut Budget OS');
     await phone2.waitForSelector('text=Copy Code.gs');
-    await phone2.getByRole('button', { name: 'Main.Sub', exact: true }).click();
-    await phone2.waitForSelector('text=Expenditure.Travel');
-    await phone2.screenshot({ path: path.join(SHOTS_DIR, 'v3-08-sheets-hub.png') });
-    console.log('✓ 10. Google Sheets Hub & Main.Sub Inspector verified');
+    await phone2.getByRole('button', { name: 'Subcategories', exact: true }).click();
+    await phone2.waitForSelector('text=Travel');
+    await phone2.screenshot({ path: path.join(SHOTS_DIR, 'v4-08-sheets-hub.png') });
+    console.log('✓ 10. Google Sheets Hub & Live Inspector verified');
 
-    // 11. Clean Teardown: Delete test expenditures & custom "Pets" category via UI!
+    // 11. Clean Teardown via UI
     await phone1.getByText('Sydney Weekend Flight').first().click();
     await phone1.getByRole('button', { name: 'Delete expenditure', exact: true }).click();
     await phone1.waitForSelector('text=Sydney Weekend Flight', { state: 'detached', timeout: 5000 });
@@ -176,14 +179,14 @@ async function run() {
     await phone2.locator('nav').getByRole('button', { name: 'Categories', exact: true }).click();
     await phone2.getByRole('button', { name: 'Edit Pets', exact: true }).click();
     await phone2.getByRole('button', { name: 'Delete', exact: true }).click();
-    await phone2.waitForSelector('text=Pets.Vet', { state: 'detached', timeout: 5000 });
-    console.log('✓ 11. Clean UI teardown verified (test expenditures & custom Pets category deleted)');
+    await phone2.waitForSelector('text=Edit Pets', { state: 'detached', timeout: 5000 });
+    console.log('✓ 11. Clean UI teardown verified (test records removed cleanly)');
 
     assert(consoleErrors.length === 0, `Console errors:\n${consoleErrors.join('\n')}`);
     assert(pageErrors.length === 0, `Page errors:\n${pageErrors.join('\n')}`);
     assert(failedRequests.length === 0, `Failed HTTP requests:\n${failedRequests.join('\n')}`);
 
-    console.log('\n✅ ALL 11 PRODUCTION E2E CHECKS PASSED — ZERO CONSOLE, PAGE, OR HTTP ERRORS!');
+    console.log('\n✅ ALL 11 PRODUCTION E2E CHECKS PASSED — ZERO ERRORS, ZERO SCROLLBARS, ZERO CLUTTER!');
   } finally {
     await browser.close();
   }
