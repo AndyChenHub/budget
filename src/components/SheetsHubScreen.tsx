@@ -42,9 +42,11 @@ export const SheetsHubScreen: React.FC<SheetsHubScreenProps> = ({
   const [syncing, setSyncing] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
-  const [previewTab, setPreviewTab] = useState<'breakdown' | 'members' | 'transactions' | 'budgets'>('breakdown');
+  const [previewTab, setPreviewTab] = useState<'main' | 'sub' | 'members' | 'expenditures'>('main');
 
   const symbol = state.settings.CurrencySymbol || '$';
+  const mainCats = state.categories.filter((c) => c.kind === 'Main');
+  const subCats = state.categories.filter((c) => c.kind === 'Sub');
 
   useEffect(() => {
     setWebAppUrl(state.connection.webAppUrl || '');
@@ -104,34 +106,35 @@ export const SheetsHubScreen: React.FC<SheetsHubScreenProps> = ({
   function handleExportCsv() {
     const p1 = state.members[0]?.name || 'Person 1';
     const p2 = state.members[1]?.name || 'Person 2';
-    const headers = ['Category', 'Bucket', 'MonthlyLimit', p1, p2, 'TotalSpent', 'Remaining', 'PctUsed', 'Status'];
-    const rows = state.budgets.map((b) => [
-      b.category,
-      b.bucket,
-      b.monthlyLimit,
-      b.person1Spent,
-      b.person2Spent,
-      b.spent,
-      b.remaining,
-      `${(b.pctUsed * 100).toFixed(1)}%`,
-      b.status,
+    const headers = ['Kind', 'FullPath', 'MainCategory', 'Subcategory', 'Limit', p1, p2, 'TotalSpent', 'Remaining', 'Status'];
+    const rows = state.categories.map((c) => [
+      c.kind,
+      c.fullPath,
+      c.mainCategory,
+      c.subcategory,
+      c.monthlyLimit,
+      c.person1Spent,
+      c.person2Spent,
+      c.totalSpent,
+      c.remaining,
+      c.status,
     ]);
     const csv = [headers, ...rows].map((r) => r.join(',')).join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `revolut-budget-breakdown-${state.settings.ActiveMonthStart?.slice(0, 7) || 'export'}.csv`;
+    a.download = `budget-breakdown-${state.settings.ActiveMonthStart?.slice(0, 7) || 'export'}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   }
 
   return (
-    <div className="min-h-full bg-black px-4 pt-5 pb-28 text-white">
-      <div className="flex items-center justify-between">
+    <div className="safe-top min-h-full bg-black px-4 pb-28 text-white">
+      <div className="flex items-center justify-between pt-1">
         <div>
           <h1 className="text-[28px] font-bold tracking-tight">Google Sheets</h1>
-          <p className="text-xs text-white/50">Live 7-tab backend & budget breakdown</p>
+          <p className="text-xs text-white/50">Live 6-tab Main.Sub expenditure backend</p>
         </div>
         <button
           onClick={handleSyncNow}
@@ -145,25 +148,23 @@ export const SheetsHubScreen: React.FC<SheetsHubScreenProps> = ({
 
       {/* Live Google Sheet Card */}
       <div className="mt-4 rounded-[22px] bg-gradient-to-br from-[#0F2A24] via-[#101C26] to-[#13141C] p-4 ring-1 ring-emerald-500/25">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-emerald-500/20 text-emerald-400">
-              <FileSpreadsheet size={22} />
-            </div>
-            <div>
-              <p className="text-sm font-bold text-white">Revolut Budget OS</p>
-              <div className="mt-0.5 flex items-center gap-1.5">
-                <span
-                  className={`h-2 w-2 rounded-full ${
-                    state.connection.connected ? 'bg-emerald-400' : 'bg-sky-400'
-                  }`}
-                />
-                <span className="text-xs text-white/65">
-                  {state.connection.connected
-                    ? 'Bi-directional Live Sync Active'
-                    : 'Sheet Created · Paste Web App URL to Sync Live'}
-                </span>
-              </div>
+        <div className="flex items-center gap-3">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-emerald-500/20 text-emerald-400">
+            <FileSpreadsheet size={22} />
+          </div>
+          <div>
+            <p className="text-sm font-bold text-white">Revolut Budget OS</p>
+            <div className="mt-0.5 flex items-center gap-1.5">
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  state.connection.connected ? 'bg-emerald-400' : 'bg-sky-400'
+                }`}
+              />
+              <span className="text-xs text-white/65">
+                {state.connection.connected
+                  ? 'Bi-directional Live Sync Active'
+                  : 'Sheet Ready · Paste Web App URL to Sync Live'}
+              </span>
             </div>
           </div>
         </div>
@@ -181,12 +182,12 @@ export const SheetsHubScreen: React.FC<SheetsHubScreenProps> = ({
             onClick={handleExportCsv}
             className="flex items-center justify-center gap-1.5 rounded-full bg-white/12 py-2.5 text-xs font-semibold text-white transition hover:bg-white/20"
           >
-            <Download size={13} /> Export Breakdown
+            <Download size={13} /> Export CSV
           </button>
         </div>
       </div>
 
-      {/* 60-Second Apps Script Connector */}
+      {/* 60-Second Apps Script Bridge */}
       <div className="mt-4 rounded-[22px] bg-[#141418] p-4">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
@@ -203,9 +204,9 @@ export const SheetsHubScreen: React.FC<SheetsHubScreenProps> = ({
         </div>
 
         <ol className="mt-2.5 space-y-1 text-[11.5px] leading-relaxed text-white/60">
-          <li>1. Open your Google Sheet above → <span className="text-white/90">Extensions → Apps Script</span>.</li>
-          <li>2. Paste <span className="font-mono text-sky-300">Code.gs</span> (tap Copy above) and click Save.</li>
-          <li>3. Click <span className="text-white/90">Deploy → New deployment → Web app</span> (Access: Anyone) and paste the <span className="font-mono text-white/85">/exec</span> URL below:</li>
+          <li>1. Open your Sheet → <span className="text-white/90">Extensions → Apps Script</span>.</li>
+          <li>2. Paste <span className="font-mono text-sky-300">Code.gs</span> (tap Copy above) and save.</li>
+          <li>3. Click <span className="text-white/90">Deploy → New deployment → Web app</span> (Access: Anyone) and paste the <span className="font-mono text-white/85">/exec</span> URL:</li>
         </ol>
 
         <form onSubmit={handleConnect} className="mt-3 space-y-2.5">
@@ -239,20 +240,20 @@ export const SheetsHubScreen: React.FC<SheetsHubScreenProps> = ({
         )}
       </div>
 
-      {/* Live Spreadsheet Tab Inspector */}
+      {/* Live Sheet Inspector */}
       <div className="mt-4 rounded-[22px] bg-[#141418] p-4">
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-bold">Live Sheet Inspector</h2>
-          <span className="text-[11px] text-white/45">7 tabs active</span>
+          <span className="text-[11px] text-white/45">6 active tabs</span>
         </div>
 
         <div className="no-scrollbar mt-3 flex gap-1.5 overflow-x-auto pb-1">
           {(
             [
-              ['breakdown', 'Budget Breakdown'],
-              ['members', 'Members'],
-              ['budgets', 'Budgets'],
-              ['transactions', 'Transactions'],
+              ['main', 'Main Breakdown'],
+              ['sub', 'Main.Sub'],
+              ['members', 'People'],
+              ['expenditures', 'Expenditures'],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -268,11 +269,11 @@ export const SheetsHubScreen: React.FC<SheetsHubScreenProps> = ({
         </div>
 
         <div className="mt-3 overflow-x-auto rounded-xl border border-white/8">
-          {previewTab === 'breakdown' && (
+          {previewTab === 'main' && (
             <table className="w-full text-left text-[11px]">
               <thead className="bg-[#1C1E2A] text-white/65">
                 <tr>
-                  <th className="px-2.5 py-2">Category</th>
+                  <th className="px-2.5 py-2">Main</th>
                   <th className="px-2 py-2 text-right">{state.members[0]?.name}</th>
                   <th className="px-2 py-2 text-right">{state.members[1]?.name}</th>
                   <th className="px-2 py-2 text-right">Total</th>
@@ -280,30 +281,61 @@ export const SheetsHubScreen: React.FC<SheetsHubScreenProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/6">
-                {state.budgets.map((b) => (
-                  <tr key={b.category} className="hover:bg-white/4">
-                    <td className="px-2.5 py-2 font-medium text-white">{b.category}</td>
+                {mainCats.map((c) => (
+                  <tr key={c.id}>
+                    <td className="px-2.5 py-2 font-semibold text-white">{c.mainCategory}</td>
                     <td className="tabular-nums px-2 py-2 text-right text-sky-300">
-                      {formatCompactMoney(b.person1Spent, symbol)}
+                      {formatCompactMoney(c.person1Spent, symbol)}
                     </td>
                     <td className="tabular-nums px-2 py-2 text-right text-purple-300">
-                      {formatCompactMoney(b.person2Spent, symbol)}
+                      {formatCompactMoney(c.person2Spent, symbol)}
                     </td>
-                    <td className="tabular-nums px-2 py-2 text-right font-semibold text-white">
-                      {formatCompactMoney(b.spent, symbol)}
+                    <td className="tabular-nums px-2 py-2 text-right font-bold text-white">
+                      {formatCompactMoney(c.totalSpent, symbol)}
                     </td>
                     <td className="px-2.5 py-2 text-right">
                       <span
                         className={`inline-block whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                          b.status === 'Over Budget'
+                          c.status === 'Over Budget'
                             ? 'bg-rose-500/20 text-rose-300'
-                            : b.status === 'Near Limit'
+                            : c.status === 'Near Limit'
                             ? 'bg-amber-500/20 text-amber-300'
                             : 'bg-emerald-500/20 text-emerald-300'
                         }`}
                       >
-                        {b.status}
+                        {c.status}
                       </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+
+          {previewTab === 'sub' && (
+            <table className="w-full text-left text-[11px]">
+              <thead className="bg-[#1C1E2A] text-white/65">
+                <tr>
+                  <th className="px-2.5 py-2">FullPath</th>
+                  <th className="px-2 py-2 text-right">Limit</th>
+                  <th className="px-2 py-2 text-right">Spent</th>
+                  <th className="px-2.5 py-2 text-right">Left</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/6">
+                {subCats.map((c) => (
+                  <tr key={c.id}>
+                    <td className="px-2.5 py-2 font-mono text-[10.5px] font-medium text-sky-300">
+                      {c.fullPath}
+                    </td>
+                    <td className="tabular-nums px-2 py-2 text-right text-white/65">
+                      {formatCompactMoney(c.monthlyLimit, symbol)}
+                    </td>
+                    <td className="tabular-nums px-2 py-2 text-right font-semibold text-white">
+                      {formatCompactMoney(c.totalSpent, symbol)}
+                    </td>
+                    <td className="tabular-nums px-2.5 py-2 text-right text-emerald-400">
+                      {formatCompactMoney(c.remaining, symbol)}
                     </td>
                   </tr>
                 ))}
@@ -348,53 +380,28 @@ export const SheetsHubScreen: React.FC<SheetsHubScreenProps> = ({
             </table>
           )}
 
-          {previewTab === 'budgets' && (
+          {previewTab === 'expenditures' && (
             <table className="w-full text-left text-[11px]">
               <thead className="bg-[#1C1E2A] text-white/65">
                 <tr>
-                  <th className="px-2.5 py-2">Category</th>
-                  <th className="px-2 py-2">Bucket</th>
-                  <th className="px-2 py-2 text-right">Limit</th>
-                  <th className="px-2.5 py-2 text-right">Left</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-white/6">
-                {state.budgets.map((b) => (
-                  <tr key={b.category}>
-                    <td className="px-2.5 py-2 font-medium text-white">{b.category}</td>
-                    <td className="px-2 py-2 text-white/60">{b.bucket}</td>
-                    <td className="tabular-nums px-2 py-2 text-right">
-                      {formatCompactMoney(b.monthlyLimit, symbol)}
-                    </td>
-                    <td className="tabular-nums px-2.5 py-2 text-right font-semibold text-emerald-400">
-                      {formatCompactMoney(b.remaining, symbol)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-
-          {previewTab === 'transactions' && (
-            <table className="w-full text-left text-[11px]">
-              <thead className="bg-[#1C1E2A] text-white/65">
-                <tr>
-                  <th className="px-2.5 py-2">Date</th>
-                  <th className="px-2 py-2">Title</th>
+                  <th className="px-2.5 py-2">Title</th>
+                  <th className="px-2 py-2">Path</th>
                   <th className="px-2 py-2">By</th>
                   <th className="px-2.5 py-2 text-right">Amount</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/6">
-                {state.transactions.slice(0, 12).map((tx) => (
-                  <tr key={tx.id}>
-                    <td className="px-2.5 py-2 text-white/55">{tx.date.slice(5)}</td>
-                    <td className="max-w-[120px] truncate px-2 py-2 font-medium text-white">
-                      {tx.title}
+                {state.expenditures.slice(0, 12).map((e) => (
+                  <tr key={e.id}>
+                    <td className="max-w-[100px] truncate px-2.5 py-2 font-medium text-white">
+                      {e.title}
                     </td>
-                    <td className="px-2 py-2 text-white/70">{tx.paidBy}</td>
+                    <td className="max-w-[110px] truncate px-2 py-2 font-mono text-[10px] text-sky-300">
+                      {e.fullPath}
+                    </td>
+                    <td className="px-2 py-2 text-white/70">{e.paidBy}</td>
                     <td className="tabular-nums px-2.5 py-2 text-right font-semibold text-white">
-                      {formatCompactMoney(tx.amount, symbol)}
+                      {formatCompactMoney(e.amount, symbol)}
                     </td>
                   </tr>
                 ))}
@@ -404,7 +411,7 @@ export const SheetsHubScreen: React.FC<SheetsHubScreenProps> = ({
         </div>
       </div>
 
-      {/* Household Settings Card */}
+      {/* Preferences */}
       <div className="mt-4 rounded-[22px] bg-[#141418] p-4">
         <div className="mb-3 flex items-center gap-2">
           <Settings2 size={15} className="text-sky-400" />
@@ -433,7 +440,7 @@ export const SheetsHubScreen: React.FC<SheetsHubScreenProps> = ({
           </div>
 
           <div>
-            <p className="mb-1.5 text-xs text-white/55">Shared Expense Split Rule</p>
+            <p className="mb-1.5 text-xs text-white/55">Shared Split Rule</p>
             <div className="grid grid-cols-2 gap-2">
               {(['50/50', 'Proportional'] as const).map((rule) => (
                 <button

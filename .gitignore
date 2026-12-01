@@ -5,8 +5,7 @@ Payload/
 derived_data/
 *.ipa
 .env
-server/data/store.json
-server/data/config.json
+server/data/*.json
 tests/screenshots/
 *.log
 

@@ -1,11 +1,9 @@
 export interface AppSettings {
   Currency: string;
   CurrencySymbol: string;
-  MonthlyOverallLimit: number;
+  MonthlyBudgetLimit: number;
   ActiveMonthStart: string;
   ActiveMonthEnd: string;
-  CardTheme: 'space-grey' | 'rose' | 'lavender' | 'midnight' | string;
-  AppName: string;
   SplitRule: '50/50' | 'Proportional' | string;
   HouseholdName: string;
   PairCode: string;
@@ -27,76 +25,47 @@ export interface Member {
   accentColor: string;
 }
 
-export interface Account {
+export interface CategoryItem {
   id: string;
-  name: string;
-  categoryGroup: 'Cash' | 'Pocket' | 'Invest' | 'Crypto' | 'Liability' | string;
-  owner: string;
-  startingBalance: number;
-  netActivity: number;
-  currentBalance: number;
-  currency: string;
-  accentColor: string;
-  last4: string;
-  goalAmount: number;
-}
-
-export interface Budget {
-  category: string;
-  icon: string;
-  bucket: 'Needs' | 'Wants' | string;
+  kind: 'Main' | 'Sub';
+  fullPath: string; // e.g., "Expenditure" or "Expenditure.Travel"
+  mainCategory: string;
+  subcategory: string; // "" for Main, "Travel" for Sub
   monthlyLimit: number;
+  color: string;
+  icon: string;
   person1Spent: number;
   person2Spent: number;
-  sharedSpent?: number;
-  spent: number;
+  sharedSpent: number;
+  totalSpent: number;
   remaining: number;
   pctUsed: number;
   status: 'On Track' | 'Near Limit' | 'Over Budget' | 'No Limit' | string;
-  color: string;
+  txCount: number;
 }
 
-export interface Transaction {
+export interface Expenditure {
   id: string;
   date: string;
   title: string;
-  category: string;
-  type: 'Expense' | 'Income' | 'Transfer Out' | 'Transfer In' | string;
-  account: string;
+  fullPath: string; // e.g., "Expenditure.Travel"
+  mainCategory: string;
+  subcategory: string;
   amount: number;
   paidBy: string;
   scope: 'Shared' | 'Personal' | string;
-  splitMode: string;
   note: string;
-  status: string;
 }
 
 export interface Summary {
-  totalAssets: number;
-  totalLiabilities: number;
-  netWorth: number;
-  monthlyIncome: number;
-  monthlySpending: number;
-  netCashFlow: number;
+  totalSpent: number;
   budgetLimit: number;
-  savingsRate: number;
-}
-
-export interface Rule503020Item {
-  label: string;
-  bucket?: string;
-  targetPct: number;
-  targetAmount: number;
-  actualAmount: number;
-  actualPct: number;
-  variance: number;
-  status: string;
-}
-
-export interface Breakdown {
-  rule503020: Rule503020Item[];
+  budgetRemaining: number;
+  pctUsed: number;
+  sharedSpend: number;
+  personalSpend: number;
+  expenditureCount: number;
   settlementText: string;
-  totalSharedExpense?: number;
 }
 
 export interface ConnectionInfo {
@@ -129,14 +98,12 @@ export interface NetworkInfo {
 export interface AppState {
   settings: AppSettings;
   members: Member[];
-  accounts: Account[];
-  budgets: Budget[];
-  transactions: Transaction[];
+  categories: CategoryItem[];
+  expenditures: Expenditure[];
   summary: Summary;
-  breakdown: Breakdown;
   connection: ConnectionInfo;
   presence?: PresenceClient[];
 }
 
-export type ActiveTab = 'home' | 'analytics' | 'cards' | 'sheets';
-export type Perspective = 'all' | string; // 'all' or member name
+export type ActiveTab = 'home' | 'breakdown' | 'categories' | 'sheets';
+export type Perspective = 'all' | string;

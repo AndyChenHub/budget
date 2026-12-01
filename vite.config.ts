@@ -7,6 +7,9 @@ export default defineConfig({
   server: {
     host: '0.0.0.0',
     port: 5173,
+    watch: {
+      ignored: ['**/server/**', '**/tests/**', '**/apps-script/**', '**/resources/**'],
+    },
     proxy: {
       '/api': {
         target: 'http://localhost:4000',
@@ -15,4 +18,3 @@ export default defineConfig({
     },
   },
 });
-

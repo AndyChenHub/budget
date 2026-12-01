@@ -8,14 +8,48 @@ import {
   Sparkles,
   Heart,
   Film,
-  ArrowLeftRight,
-  Briefcase,
-  Wallet,
-  TrendingUp,
-  Coins,
-  CreditCard,
+  Plane,
+  Zap,
+  Wifi,
+  Wrench,
+  Shield,
   PiggyBank,
+  Folder,
+  Gift,
+  Wallet,
 } from 'lucide-react';
+
+export const COLOR_PALETTE = [
+  '#38BDF8',
+  '#818CF8',
+  '#34D399',
+  '#F472B6',
+  '#FB923C',
+  '#C084FC',
+  '#2DD4BF',
+  '#FBBF24',
+  '#F43F5E',
+  '#60A5FA',
+];
+
+export const CATEGORY_COLOR_SWATCHES = COLOR_PALETTE;
+
+export const CATEGORY_ICON_CHOICES = [
+  'home',
+  'zap',
+  'wifi',
+  'wrench',
+  'shield',
+  'shopping-bag',
+  'plane',
+  'coffee',
+  'tag',
+  'heart',
+  'film',
+  'car',
+  'piggy-bank',
+  'gift',
+];
 
 export function formatMoney(amount: number, symbol = '$', showSign = false): string {
   const abs = Math.abs(amount || 0);
@@ -37,7 +71,10 @@ export function formatCompactMoney(amount: number, symbol = '$'): string {
   return amount < 0 ? `-${symbol}${formatted}` : `${symbol}${formatted}`;
 }
 
-export function splitMoneyParts(amount: number, symbol = '$'): { sign: string; whole: string; cents: string } {
+export function splitMoneyParts(
+  amount: number,
+  symbol = '$'
+): { sign: string; whole: string; cents: string } {
   const sign = amount < 0 ? '-' : '';
   const abs = Math.abs(amount || 0);
   const fixed = abs.toFixed(2);
@@ -62,39 +99,24 @@ export function formatPeriodLabel(isoStart: string): string {
   return d.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
 }
 
-export function getCategoryColor(category: string): string {
-  const map: Record<string, string> = {
-    'Housing & Bills': '#818CF8',
-    Groceries: '#38BDF8',
-    'Dining & Coffee': '#FB923C',
-    Transport: '#34D399',
-    Shopping: '#C084FC',
-    Subscriptions: '#F472B6',
-    'Health & Fitness': '#2DD4BF',
-    Entertainment: '#FBBF24',
-    Salary: '#34D399',
-    Freelance: '#38BDF8',
-    Transfer: '#60A5FA',
-  };
-  return map[category] || '#38BDF8';
-}
-
-export function renderCategoryIcon(iconOrCategory: string, size = 18): React.ReactNode {
-  const key = (iconOrCategory || '').toLowerCase();
+export function renderCategoryIcon(iconOrName: string, size = 18): React.ReactNode {
+  const key = (iconOrName || '').toLowerCase();
+  if (key.includes('home') || key.includes('mort')) return <Home size={size} />;
+  if (key.includes('zap') || key.includes('util') || key.includes('electr')) return <Zap size={size} />;
+  if (key.includes('wifi') || key.includes('net')) return <Wifi size={size} />;
+  if (key.includes('wrench') || key.includes('maint')) return <Wrench size={size} />;
+  if (key.includes('shield') || key.includes('insur')) return <Shield size={size} />;
+  if (key.includes('plane') || key.includes('travel') || key.includes('flight')) return <Plane size={size} />;
   if (key.includes('grocer') || key === 'shopping-bag') return <ShoppingBag size={size} />;
-  if (key.includes('dining') || key.includes('coffee')) return <Coffee size={size} />;
-  if (key.includes('hous') || key.includes('bill') || key === 'home') return <Home size={size} />;
-  if (key.includes('trans') || key === 'car') return <Car size={size} />;
-  if (key.includes('shop') || key === 'tag') return <Tag size={size} />;
-  if (key.includes('sub') || key === 'sparkles') return <Sparkles size={size} />;
-  if (key.includes('health') || key.includes('fit') || key === 'heart') return <Heart size={size} />;
-  if (key.includes('entertain') || key === 'film') return <Film size={size} />;
-  if (key.includes('transfer')) return <ArrowLeftRight size={size} />;
-  if (key.includes('salary') || key.includes('free') || key.includes('income')) return <Briefcase size={size} />;
-  if (key === 'pocket') return <PiggyBank size={size} />;
-  if (key === 'invest') return <TrendingUp size={size} />;
-  if (key === 'crypto') return <Coins size={size} />;
-  if (key === 'liability') return <CreditCard size={size} />;
+  if (key.includes('coffee') || key.includes('dining')) return <Coffee size={size} />;
+  if (key.includes('car') || key.includes('trans')) return <Car size={size} />;
+  if (key.includes('heart') || key.includes('health') || key.includes('gym')) return <Heart size={size} />;
+  if (key.includes('film') || key.includes('entertain')) return <Film size={size} />;
+  if (key.includes('piggy') || key.includes('offset')) return <PiggyBank size={size} />;
+  if (key.includes('gift')) return <Gift size={size} />;
+  if (key.includes('sparkle') || key.includes('sub')) return <Sparkles size={size} />;
+  if (key.includes('folder')) return <Folder size={size} />;
+  if (key.includes('tag') || key.includes('shop')) return <Tag size={size} />;
   return <Wallet size={size} />;
 }
 

@@ -1,5 +1,5 @@
 /**
- * Revolut Budget OS — Google Apps Script Bi-Directional Bridge (7-Tab Shared Household Edition)
+ * Revolut Budget — Google Apps Script Bi-Directional Bridge (Main.Sub Expenditure Edition)
  *
  * Setup (~60 seconds):
  * 1. Open your "Revolut Budget OS" Google Sheet.
@@ -8,8 +8,7 @@
  * 4. Click Deploy -> New deployment -> Web app.
  *    - Execute as: Me
  *    - Who has access: Anyone
- * 5. Copy the Web App URL (ends with /exec) and paste it into the app's
- *    Sheets tab (or set SHEETS_WEBAPP_URL in .env).
+ * 5. Copy the Web App URL (ends with /exec) and paste it into the app's Sheets tab.
  */
 
 function doGet(e) {
@@ -19,7 +18,6 @@ function doGet(e) {
       var ss = SpreadsheetApp.getActiveSpreadsheet();
       return jsonResponse({
         ok: true,
-        mode: 'apps-script',
         spreadsheetId: ss.getId(),
         spreadsheetName: ss.getName(),
         spreadsheetUrl: ss.getUrl(),
@@ -38,16 +36,20 @@ function doPost(e) {
     var body = JSON.parse(raw);
     var action = body.action || '';
 
-    if (action === 'addTransaction') {
-      handleAddTransaction(body);
-    } else if (action === 'deleteTransaction') {
-      handleDeleteTransaction(body);
-    } else if (action === 'updateBudgetLimit') {
-      handleUpdateBudgetLimit(body);
-    } else if (action === 'addCategoryBudget') {
-      handleAddCategoryBudget(body);
-    } else if (action === 'addAccount') {
-      handleAddAccount(body);
+    if (action === 'addExpenditure') {
+      handleAddExpenditure(body);
+    } else if (action === 'updateExpenditure') {
+      handleUpdateExpenditure(body);
+    } else if (action === 'deleteExpenditure') {
+      handleDeleteExpenditure(body);
+    } else if (action === 'addCategory') {
+      handleAddCategory(body);
+    } else if (action === 'updateCategory') {
+      handleUpdateCategory(body);
+    } else if (action === 'deleteCategory') {
+      handleDeleteCategory(body);
+    } else if (action === 'updateLimit') {
+      handleUpdateLimit(body);
     } else if (action === 'updateMember') {
       handleUpdateMember(body);
     } else if (action === 'updateSettings') {
@@ -65,146 +67,210 @@ function doPost(e) {
   }
 }
 
-function handleAddTransaction(body) {
+function handleAddExpenditure(body) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var sheet = ss.getSheetByName('Transactions');
-  if (!sheet) throw new Error('Missing Transactions tab');
+  var sheet = ss.getSheetByName('Expenditures');
+  if (!sheet) throw new Error('Missing Expenditures tab');
 
-  var dateStr = body.date || formatIsoDate(new Date());
   var amount = Math.abs(Number(body.amount || 0));
   if (!amount || isNaN(amount)) throw new Error('Amount must be greater than 0');
 
-  var paidBy = body.paidBy || 'Alex';
-  var scope = body.scope || 'Shared';
-  var splitMode = body.splitMode || (scope === 'Personal' ? 'Personal' : '50/50');
-  var note = body.note || '';
-  var status = body.status || 'Completed';
+  var id = body.id || ('exp-' + Date.now());
+  var dateStr = body.date || formatIsoDate(new Date());
+  var mainCategory = String(body.mainCategory || 'Expenditure').trim();
+  var subcategory = String(body.subcategory || '').trim();
+  var fullPath = body.fullPath || (subcategory ? (mainCategory + '.' + subcategory) : mainCategory);
+  var title = String(body.title || subcategory || mainCategory).trim();
+  var paidBy = String(body.paidBy || 'Alex').trim();
+  var scope = body.scope === 'Personal' ? 'Personal' : 'Shared';
+  var note = String(body.note || '').trim();
 
-  if (body.type === 'Transfer') {
-    var fromAccount = body.fromAccount || body.account;
-    var toAccount = body.toAccount;
-    if (!fromAccount || !toAccount || fromAccount === toAccount) {
-      throw new Error('Transfer requires two different accounts');
-    }
-    var baseId = body.id || ('tx-' + Date.now());
-    var title = body.title || (fromAccount + ' -> ' + toAccount);
-    sheet.appendRow([baseId + '-out', dateStr, title, 'Transfer', 'Transfer Out', fromAccount, amount, paidBy, scope, splitMode, note, status]);
-    sheet.appendRow([baseId + '-in', dateStr, title, 'Transfer', 'Transfer In', toAccount, amount, paidBy, scope, splitMode, note, status]);
-    return;
-  }
-
-  var id = body.id || ('tx-' + Date.now());
-  var type = body.type === 'Income' ? 'Income' : 'Expense';
-  var category = body.category || (type === 'Income' ? 'Salary' : 'Groceries');
-  var account = body.account || 'Joint Account';
-  var titleVal = body.title || category;
-
-  sheet.appendRow([id, dateStr, titleVal, category, type, account, amount, paidBy, scope, splitMode, note, status]);
+  sheet.appendRow([id, dateStr, title, fullPath, mainCategory, subcategory, amount, paidBy, scope, note]);
 }
 
-function handleDeleteTransaction(body) {
+function handleUpdateExpenditure(body) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var sheet = ss.getSheetByName('Transactions');
-  if (!sheet) throw new Error('Missing Transactions tab');
-
+  var sheet = ss.getSheetByName('Expenditures');
   var targetId = String(body.id || '');
-  if (!targetId) throw new Error('Transaction id is required');
+  var values = sheet.getDataRange().getValues();
 
-  var baseId = targetId.replace(/-(in|out)$/, '');
+  for (var r = 1; r < values.length; r++) {
+    if (String(values[r][0]) === targetId) {
+      var row = r + 1;
+      var mainCategory = body.mainCategory !== undefined ? String(body.mainCategory).trim() : String(values[r][4]);
+      var subcategory = body.subcategory !== undefined ? String(body.subcategory).trim() : String(values[r][5]);
+      var fullPath = subcategory ? (mainCategory + '.' + subcategory) : mainCategory;
+      sheet.getRange(row, 2, 1, 9).setValues([[
+        body.date !== undefined ? body.date : values[r][1],
+        body.title !== undefined ? String(body.title).trim() : values[r][2],
+        fullPath,
+        mainCategory,
+        subcategory,
+        body.amount !== undefined ? Math.abs(Number(body.amount)) : Number(values[r][6]),
+        body.paidBy !== undefined ? String(body.paidBy).trim() : values[r][7],
+        body.scope !== undefined ? (body.scope === 'Personal' ? 'Personal' : 'Shared') : values[r][8],
+        body.note !== undefined ? String(body.note).trim() : values[r][9]
+      ]]);
+      return;
+    }
+  }
+  throw new Error('Expenditure not found: ' + targetId);
+}
+
+function handleDeleteExpenditure(body) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName('Expenditures');
+  var targetId = String(body.id || '');
   var values = sheet.getDataRange().getValues();
   for (var r = values.length - 1; r >= 1; r--) {
-    var rowId = String(values[r][0] || '');
-    if (rowId === targetId || (baseId && (rowId === baseId + '-in' || rowId === baseId + '-out'))) {
+    if (String(values[r][0]) === targetId) {
+      sheet.deleteRow(r + 1);
+      return;
+    }
+  }
+}
+
+function categoryFormulaCells(kind, row) {
+  var matchCol = kind === 'Main' ? '$E$2:$E$2000' : '$D$2:$D$2000';
+  var refCell = kind === 'Main' ? ('D' + row) : ('C' + row);
+  var alexF = '=SUMIFS(Expenditures!$G$2:$G$2000,Expenditures!' + matchCol + ',' + refCell + ',Expenditures!$H$2:$H$2000,Members!$B$2,Expenditures!$B$2:$B$2000,">="&Settings!$B$5,Expenditures!$B$2:$B$2000,"<="&Settings!$B$6)';
+  var samF = '=SUMIFS(Expenditures!$G$2:$G$2000,Expenditures!' + matchCol + ',' + refCell + ',Expenditures!$H$2:$H$2000,Members!$B$3,Expenditures!$B$2:$B$2000,">="&Settings!$B$5,Expenditures!$B$2:$B$2000,"<="&Settings!$B$6)';
+  var totalF = '=SUMIFS(Expenditures!$G$2:$G$2000,Expenditures!' + matchCol + ',' + refCell + ',Expenditures!$B$2:$B$2000,">="&Settings!$B$5,Expenditures!$B$2:$B$2000,"<="&Settings!$B$6)';
+  var remF = '=F' + row + '-K' + row;
+  var statusF = '=IF(F' + row + '=0,"No Limit",IF(K' + row + '>F' + row + ',"Over Budget",IF(K' + row + '>=F' + row + '*0.85,"Near Limit","On Track")))';
+  return [alexF, samF, totalF, remF, statusF];
+}
+
+function handleAddCategory(body) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName('Categories');
+  var kind = body.kind === 'Sub' ? 'Sub' : 'Main';
+  var mainCategory = String(body.mainCategory || '').trim();
+  var subcategory = kind === 'Sub' ? String(body.subcategory || '').trim() : '';
+  if (!mainCategory) throw new Error('Main category name is required');
+  if (kind === 'Sub' && !subcategory) throw new Error('Subcategory name is required');
+
+  var fullPath = kind === 'Sub' ? (mainCategory + '.' + subcategory) : mainCategory;
+  var id = body.id || ((kind === 'Sub' ? 'sub-' : 'cat-') + Date.now());
+  var limit = Math.max(0, Number(body.monthlyLimit || 0));
+  var color = body.color || '#38BDF8';
+  var icon = body.icon || 'tag';
+
+  var row = sheet.getLastRow() + 1;
+  var formulas = categoryFormulaCells(kind, row);
+  sheet.getRange(row, 1, 1, 13).setValues([[
+    id, kind, fullPath, mainCategory, subcategory, limit, color, icon,
+    formulas[0], formulas[1], formulas[2], formulas[3], formulas[4]
+  ]]);
+}
+
+function handleUpdateCategory(body) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName('Categories');
+  var expSheet = ss.getSheetByName('Expenditures');
+  var targetId = String(body.id || '');
+  var values = sheet.getDataRange().getValues();
+
+  for (var i = 1; i < values.length; i++) {
+    if (String(values[i][0]) === targetId) {
+      var kind = String(values[i][1]);
+      var oldFull = String(values[i][2]);
+      var oldMain = String(values[i][3]);
+      var nextMain = body.mainCategory !== undefined ? String(body.mainCategory).trim() : oldMain;
+      var nextSub = kind === 'Sub'
+        ? (body.subcategory !== undefined ? String(body.subcategory).trim() : String(values[i][4]))
+        : '';
+      var nextFull = kind === 'Sub' ? (nextMain + '.' + nextSub) : nextMain;
+      var nextLimit = body.monthlyLimit !== undefined ? Math.max(0, Number(body.monthlyLimit)) : Number(values[i][5] || 0);
+      var nextColor = body.color || values[i][6];
+      var nextIcon = body.icon || values[i][7];
+
+      sheet.getRange(i + 1, 3, 1, 6).setValues([[nextFull, nextMain, nextSub, nextLimit, nextColor, nextIcon]]);
+
+      // Cascade rename to child subcategories and linked expenditures
+      if (kind === 'Main' && nextMain !== oldMain) {
+        for (var j = 1; j < values.length; j++) {
+          if (String(values[j][1]) === 'Sub' && String(values[j][3]) === oldMain) {
+            var childSub = String(values[j][4]);
+            sheet.getRange(j + 1, 3, 1, 2).setValues([[nextMain + '.' + childSub, nextMain]]);
+          }
+        }
+        if (expSheet) {
+          var eVals = expSheet.getDataRange().getValues();
+          for (var e = 1; e < eVals.length; e++) {
+            if (String(eVals[e][4]) === oldMain) {
+              var subVal = String(eVals[e][5] || '');
+              expSheet.getRange(e + 1, 4, 1, 2).setValues([[subVal ? (nextMain + '.' + subVal) : nextMain, nextMain]]);
+            }
+          }
+        }
+      } else if (kind === 'Sub' && nextFull !== oldFull && expSheet) {
+        var eVals2 = expSheet.getDataRange().getValues();
+        for (var e2 = 1; e2 < eVals2.length; e2++) {
+          if (String(eVals2[e2][3]) === oldFull) {
+            expSheet.getRange(e2 + 1, 4, 1, 3).setValues([[nextFull, nextMain, nextSub]]);
+          }
+        }
+      }
+      return;
+    }
+  }
+}
+
+function handleDeleteCategory(body) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName('Categories');
+  var targetId = String(body.id || '');
+  var values = sheet.getDataRange().getValues();
+  var targetRow = -1;
+  var targetKind = '';
+  var targetMain = '';
+
+  for (var i = 1; i < values.length; i++) {
+    if (String(values[i][0]) === targetId) {
+      targetRow = i;
+      targetKind = String(values[i][1]);
+      targetMain = String(values[i][3]);
+      break;
+    }
+  }
+  if (targetRow === -1) return;
+
+  for (var r = values.length - 1; r >= 1; r--) {
+    if (r === targetRow || (targetKind === 'Main' && String(values[r][1]) === 'Sub' && String(values[r][3]) === targetMain)) {
       sheet.deleteRow(r + 1);
     }
   }
 }
 
-function handleUpdateBudgetLimit(body) {
+function handleUpdateLimit(body) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var limit = Number(body.limit);
-  if (isNaN(limit) || limit < 0) throw new Error('Limit must be a non-negative number');
-
-  if (body.category === '__OVERALL__' || !body.category) {
+  var limit = Math.max(0, Number(body.limit || 0));
+  if (!body.targetId || body.targetId === '__OVERALL__') {
     var settingsSheet = ss.getSheetByName('Settings');
-    var sValues = settingsSheet.getDataRange().getValues();
-    for (var i = 1; i < sValues.length; i++) {
-      if (String(sValues[i][0]) === 'MonthlyOverallLimit') {
+    var sVals = settingsSheet.getDataRange().getValues();
+    for (var i = 1; i < sVals.length; i++) {
+      if (String(sVals[i][0]) === 'MonthlyBudgetLimit') {
         settingsSheet.getRange(i + 1, 2).setValue(limit);
         return;
       }
     }
-    settingsSheet.appendRow(['MonthlyOverallLimit', limit, 'Master household monthly spending budget limit']);
     return;
   }
-
-  var budgetSheet = ss.getSheetByName('Budgets');
-  var bValues = budgetSheet.getDataRange().getValues();
-  for (var j = 1; j < bValues.length; j++) {
-    if (String(bValues[j][0]).toLowerCase() === String(body.category).toLowerCase()) {
-      budgetSheet.getRange(j + 1, 4).setValue(limit); // Column D = MonthlyLimit
+  var catSheet = ss.getSheetByName('Categories');
+  var cVals = catSheet.getDataRange().getValues();
+  for (var j = 1; j < cVals.length; j++) {
+    if (String(cVals[j][0]) === String(body.targetId) || String(cVals[j][2]) === String(body.targetId)) {
+      catSheet.getRange(j + 1, 6).setValue(limit);
       return;
     }
   }
-  throw new Error('Budget category not found: ' + body.category);
-}
-
-function handleAddCategoryBudget(body) {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var sheet = ss.getSheetByName('Budgets');
-  var category = String(body.category || '').trim();
-  if (!category) throw new Error('Category name is required');
-  var icon = body.icon || 'tag';
-  var bucket = body.bucket === 'Needs' ? 'Needs' : 'Wants';
-  var limit = Math.max(0, Number(body.limit || 200));
-  var color = body.color || '#38BDF8';
-
-  var row = sheet.getLastRow() + 1;
-  sheet.getRange(row, 1, 1, 11).setValues([[
-    category,
-    icon,
-    bucket,
-    limit,
-    '=SUMIFS(Transactions!$G$2:$G$1000,Transactions!$D$2:$D$1000,A' + row + ',Transactions!$H$2:$H$1000,Members!$B$2,Transactions!$E$2:$E$1000,"Expense",Transactions!$B$2:$B$1000,">="&Settings!$B$5,Transactions!$B$2:$B$1000,"<="&Settings!$B$6)',
-    '=SUMIFS(Transactions!$G$2:$G$1000,Transactions!$D$2:$D$1000,A' + row + ',Transactions!$H$2:$H$1000,Members!$B$3,Transactions!$E$2:$E$1000,"Expense",Transactions!$B$2:$B$1000,">="&Settings!$B$5,Transactions!$B$2:$B$1000,"<="&Settings!$B$6)',
-    '=SUMIFS(Transactions!$G$2:$G$1000,Transactions!$D$2:$D$1000,A' + row + ',Transactions!$E$2:$E$1000,"Expense",Transactions!$B$2:$B$1000,">="&Settings!$B$5,Transactions!$B$2:$B$1000,"<="&Settings!$B$6)',
-    '=D' + row + '-G' + row,
-    '=IF(D' + row + '>0,G' + row + '/D' + row + ',0)',
-    '=IF(D' + row + '=0,"No Limit",IF(G' + row + '>D' + row + ',"Over Budget",IF(G' + row + '>=D' + row + '*0.85,"Near Limit","On Track")))',
-    color
-  ]]);
-}
-
-function handleAddAccount(body) {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var sheet = ss.getSheetByName('Accounts');
-  var name = String(body.name || '').trim();
-  if (!name) throw new Error('Account name is required');
-
-  var id = body.id || ('acc-' + Date.now());
-  var group = body.categoryGroup || 'Pocket';
-  var owner = body.owner || 'Shared';
-  var startingBalance = Number(body.startingBalance || 0);
-  var currency = body.currency || 'USD';
-  var accentColor = body.accentColor || '#38BDF8';
-  var last4 = body.last4 || String(Math.floor(1000 + Math.random() * 9000));
-  var goalAmount = Number(body.goalAmount || 0);
-
-  var row = sheet.getLastRow() + 1;
-  var netFormula = group === 'Liability'
-    ? '=SUMIFS(Transactions!$G$2:$G$1000,Transactions!$F$2:$F$1000,B' + row + ',Transactions!$E$2:$E$1000,"Expense")-SUMIFS(Transactions!$G$2:$G$1000,Transactions!$F$2:$F$1000,B' + row + ',Transactions!$E$2:$E$1000,"Transfer In")'
-    : '=SUMIFS(Transactions!$G$2:$G$1000,Transactions!$F$2:$F$1000,B' + row + ',Transactions!$E$2:$E$1000,"Income")-SUMIFS(Transactions!$G$2:$G$1000,Transactions!$F$2:$F$1000,B' + row + ',Transactions!$E$2:$E$1000,"Expense")+SUMIFS(Transactions!$G$2:$G$1000,Transactions!$F$2:$F$1000,B' + row + ',Transactions!$E$2:$E$1000,"Transfer In")-SUMIFS(Transactions!$G$2:$G$1000,Transactions!$F$2:$F$1000,B' + row + ',Transactions!$E$2:$E$1000,"Transfer Out")';
-
-  sheet.getRange(row, 1, 1, 11).setValues([[
-    id, name, group, owner, startingBalance, netFormula, '=E' + row + '+F' + row, currency, accentColor, last4, goalAmount
-  ]]);
 }
 
 function handleUpdateMember(body) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheet = ss.getSheetByName('Members');
-  var txSheet = ss.getSheetByName('Transactions');
-  var accSheet = ss.getSheetByName('Accounts');
+  var expSheet = ss.getSheetByName('Expenditures');
   var targetId = String(body.id || '');
   var values = sheet.getDataRange().getValues();
 
@@ -214,28 +280,16 @@ function handleUpdateMember(body) {
       var newName = body.name ? String(body.name).trim() : oldName;
       if (newName && newName !== oldName) {
         sheet.getRange(i + 1, 2).setValue(newName);
-        var initials = newName.slice(0, 2).toUpperCase();
-        sheet.getRange(i + 1, 12).setValue(initials);
-        // Cascade rename in Transactions PaidBy and Accounts Owner
-        if (txSheet) {
-          var tVals = txSheet.getDataRange().getValues();
-          for (var t = 1; t < tVals.length; t++) {
-            if (String(tVals[t][7]) === oldName) txSheet.getRange(t + 1, 8).setValue(newName);
-          }
-        }
-        if (accSheet) {
-          var aVals = accSheet.getDataRange().getValues();
-          for (var a = 1; a < aVals.length; a++) {
-            if (String(aVals[a][3]) === oldName) accSheet.getRange(a + 1, 4).setValue(newName);
+        sheet.getRange(i + 1, 12).setValue(newName.slice(0, 2).toUpperCase());
+        if (expSheet) {
+          var eVals = expSheet.getDataRange().getValues();
+          for (var e = 1; e < eVals.length; e++) {
+            if (String(eVals[e][7]) === oldName) expSheet.getRange(e + 1, 8).setValue(newName);
           }
         }
       }
-      if (body.monthlyIncome !== undefined) {
-        sheet.getRange(i + 1, 4).setValue(Number(body.monthlyIncome));
-      }
-      if (body.personalAllowance !== undefined) {
-        sheet.getRange(i + 1, 6).setValue(Number(body.personalAllowance));
-      }
+      if (body.monthlyIncome !== undefined) sheet.getRange(i + 1, 4).setValue(Number(body.monthlyIncome));
+      if (body.personalAllowance !== undefined) sheet.getRange(i + 1, 6).setValue(Number(body.personalAllowance));
       return;
     }
   }
@@ -257,9 +311,7 @@ function handleUpdateSettings(body) {
         break;
       }
     }
-    if (!found) {
-      sheet.appendRow([key, updates[key], 'Updated from app']);
-    }
+    if (!found) sheet.appendRow([key, updates[key], 'Updated from app']);
   });
 }
 
@@ -267,11 +319,8 @@ function buildFullPayload() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var settingsSheet = ss.getSheetByName('Settings');
   var membersSheet = ss.getSheetByName('Members');
-  var accountsSheet = ss.getSheetByName('Accounts');
-  var budgetsSheet = ss.getSheetByName('Budgets');
-  var txSheet = ss.getSheetByName('Transactions');
-  var dashSheet = ss.getSheetByName('Dashboard');
-  var bdSheet = ss.getSheetByName('Budget Breakdown');
+  var categoriesSheet = ss.getSheetByName('Categories');
+  var expSheet = ss.getSheetByName('Expenditures');
 
   var settings = {};
   if (settingsSheet) {
@@ -308,106 +357,49 @@ function buildFullPayload() {
     }
   }
 
-  var accounts = [];
-  if (accountsSheet) {
-    var aRows = accountsSheet.getDataRange().getValues();
-    for (var a = 1; a < aRows.length; a++) {
-      if (!aRows[a][0] && !aRows[a][1]) continue;
-      accounts.push({
-        id: String(aRows[a][0]),
-        name: String(aRows[a][1]),
-        categoryGroup: String(aRows[a][2] || 'Cash'),
-        owner: String(aRows[a][3] || 'Shared'),
-        startingBalance: Number(aRows[a][4] || 0),
-        netActivity: Number(aRows[a][5] || 0),
-        currentBalance: Number(aRows[a][6] || 0),
-        currency: String(aRows[a][7] || settings.Currency || 'USD'),
-        accentColor: String(aRows[a][8] || '#38BDF8'),
-        last4: String(aRows[a][9] || '0000'),
-        goalAmount: Number(aRows[a][10] || 0)
+  var categories = [];
+  if (categoriesSheet) {
+    var cRows = categoriesSheet.getDataRange().getValues();
+    for (var c = 1; c < cRows.length; c++) {
+      if (!cRows[c][0] || !cRows[c][2]) continue;
+      categories.push({
+        id: String(cRows[c][0]),
+        kind: String(cRows[c][1] || 'Main'),
+        fullPath: String(cRows[c][2]),
+        mainCategory: String(cRows[c][3]),
+        subcategory: String(cRows[c][4] || ''),
+        monthlyLimit: Number(cRows[c][5] || 0),
+        color: String(cRows[c][6] || '#38BDF8'),
+        icon: String(cRows[c][7] || 'tag'),
+        person1Spent: Number(cRows[c][8] || 0),
+        person2Spent: Number(cRows[c][9] || 0),
+        totalSpent: Number(cRows[c][10] || 0),
+        remaining: Number(cRows[c][11] || 0),
+        status: String(cRows[c][12] || 'On Track')
       });
     }
   }
 
-  var budgets = [];
-  if (budgetsSheet) {
-    var bRows = budgetsSheet.getDataRange().getValues();
-    for (var b = 1; b < bRows.length; b++) {
-      if (!bRows[b][0]) continue;
-      budgets.push({
-        category: String(bRows[b][0]),
-        icon: String(bRows[b][1] || 'tag'),
-        bucket: String(bRows[b][2] || 'Wants'),
-        monthlyLimit: Number(bRows[b][3] || 0),
-        person1Spent: Number(bRows[b][4] || 0),
-        person2Spent: Number(bRows[b][5] || 0),
-        spent: Number(bRows[b][6] || 0),
-        remaining: Number(bRows[b][7] || 0),
-        pctUsed: Number(bRows[b][8] || 0),
-        status: String(bRows[b][9] || 'On Track'),
-        color: String(bRows[b][10] || '#38BDF8')
-      });
-    }
-  }
-
-  var transactions = [];
-  if (txSheet) {
-    var tRows = txSheet.getDataRange().getValues();
-    for (var t = 1; t < tRows.length; t++) {
-      if (!tRows[t][0] && !tRows[t][2]) continue;
-      var rawDate = tRows[t][1];
+  var expenditures = [];
+  if (expSheet) {
+    var eRows = expSheet.getDataRange().getValues();
+    for (var e = 1; e < eRows.length; e++) {
+      if (!eRows[e][0] || !eRows[e][2]) continue;
+      var rawDate = eRows[e][1];
       var dateStr = rawDate instanceof Date ? formatIsoDate(rawDate) : String(rawDate || '');
-      transactions.push({
-        id: String(tRows[t][0]),
+      expenditures.push({
+        id: String(eRows[e][0]),
         date: dateStr,
-        title: String(tRows[t][2]),
-        category: String(tRows[t][3]),
-        type: String(tRows[t][4]),
-        account: String(tRows[t][5]),
-        amount: Number(tRows[t][6] || 0),
-        paidBy: String(tRows[t][7] || 'Alex'),
-        scope: String(tRows[t][8] || 'Shared'),
-        splitMode: String(tRows[t][9] || '50/50'),
-        note: String(tRows[t][10] || ''),
-        status: String(tRows[t][11] || 'Completed')
+        title: String(eRows[e][2]),
+        fullPath: String(eRows[e][3]),
+        mainCategory: String(eRows[e][4]),
+        subcategory: String(eRows[e][5] || ''),
+        amount: Number(eRows[e][6] || 0),
+        paidBy: String(eRows[e][7] || 'Alex'),
+        scope: String(eRows[e][8] || 'Shared'),
+        note: String(eRows[e][9] || '')
       });
     }
-  }
-
-  transactions.sort(function(x, y) {
-    return String(y.date).localeCompare(String(x.date));
-  });
-
-  var summary = {};
-  if (dashSheet) {
-    var kpiVals = dashSheet.getRange('A6:H6').getValues()[0];
-    summary = {
-      totalAssets: Number(kpiVals[0] || 0),
-      totalLiabilities: Number(kpiVals[1] || 0),
-      netWorth: Number(kpiVals[2] || 0),
-      monthlyIncome: Number(kpiVals[3] || 0),
-      monthlySpending: Number(kpiVals[4] || 0),
-      netCashFlow: Number(kpiVals[5] || 0),
-      budgetLimit: Number(kpiVals[6] || 0),
-      savingsRate: Number(kpiVals[7] || 0)
-    };
-  }
-
-  var breakdown = { rule503020: [], settlementText: 'All settled up!' };
-  if (bdSheet) {
-    breakdown.settlementText = String(bdSheet.getRange('F2').getValue() || 'All settled up!');
-    var ruleRows = bdSheet.getRange('A6:G8').getValues();
-    breakdown.rule503020 = ruleRows.map(function(r) {
-      return {
-        label: String(r[0]),
-        targetPct: Number(r[1] || 0),
-        targetAmount: Number(r[2] || 0),
-        actualAmount: Number(r[3] || 0),
-        actualPct: Number(r[4] || 0),
-        variance: Number(r[5] || 0),
-        status: String(r[6] || 'On Track')
-      };
-    });
   }
 
   return {
@@ -419,11 +411,8 @@ function buildFullPayload() {
     syncedAt: new Date().toISOString(),
     settings: settings,
     members: members,
-    accounts: accounts,
-    budgets: budgets,
-    transactions: transactions,
-    summary: summary,
-    breakdown: breakdown
+    categories: categories,
+    expenditures: expenditures
   };
 }
 
@@ -437,4 +426,3 @@ function jsonResponse(obj) {
     .createTextOutput(JSON.stringify(obj))
     .setMimeType(ContentService.MimeType.JSON);
 }
-

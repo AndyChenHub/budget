@@ -2,23 +2,28 @@ import type { AppState, NetworkInfo, PresenceClient } from './types';
 import {
   computeClientState,
   createDefaultRawStore,
+  resolveCategoryLink,
   type RawStore,
 } from './utils/sheetEngine';
 
-const STORE_KEY = 'revolut_budget_standalone_store_v2';
+const STORE_KEY = 'revolut_budget_standalone_store_v3';
 const WEBAPP_KEY = 'revolut_budget_webapp_url';
 
-// Detect whether we are running inside Capacitor native iOS/Android shell or standalone offline mode
 let standaloneMode =
   typeof window !== 'undefined' &&
   (window.location.protocol === 'capacitor:' ||
     window.location.protocol === 'file:' ||
-    Boolean((window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.()));
+    Boolean(
+      (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.()
+    ));
 
 function loadStandaloneStore(): RawStore {
   try {
     const raw = localStorage.getItem(STORE_KEY);
-    if (raw) return JSON.parse(raw) as RawStore;
+    if (raw) {
+      const parsed = JSON.parse(raw) as RawStore;
+      if (Array.isArray(parsed.categories) && Array.isArray(parsed.expenditures)) return parsed;
+    }
   } catch {
     // ignore
   }
@@ -69,25 +74,17 @@ function hydrateStandaloneFromRemote(remote: AppState): RawStore {
       initials: m.initials,
       accentColor: m.accentColor,
     })),
-    accounts: (remote.accounts || current.accounts).map((a) => ({
-      id: a.id,
-      name: a.name,
-      categoryGroup: a.categoryGroup,
-      owner: a.owner || 'Shared',
-      startingBalance: a.startingBalance,
-      currency: a.currency,
-      accentColor: a.accentColor,
-      last4: a.last4,
-      goalAmount: a.goalAmount,
+    categories: (remote.categories || current.categories).map((c) => ({
+      id: c.id,
+      kind: c.kind === 'Sub' ? 'Sub' : 'Main',
+      fullPath: c.fullPath,
+      mainCategory: c.mainCategory,
+      subcategory: c.subcategory || '',
+      monthlyLimit: Number(c.monthlyLimit || 0),
+      color: c.color || '#38BDF8',
+      icon: c.icon || 'tag',
     })),
-    budgets: (remote.budgets || current.budgets).map((b) => ({
-      category: b.category,
-      icon: b.icon,
-      bucket: b.bucket || 'Wants',
-      monthlyLimit: b.monthlyLimit,
-      color: b.color,
-    })),
-    transactions: remote.transactions || current.transactions,
+    expenditures: remote.expenditures || current.expenditures,
   };
   saveStandaloneStore(next);
   return next;
@@ -121,14 +118,17 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
     ...options,
   });
   const contentType = res.headers.get('content-type') || '';
-  if (!contentType.includes('application/json')) {
-    throw new Error('NO_LOCAL_API');
-  }
+  if (!contentType.includes('application/json')) throw new Error('NO_LOCAL_API');
   const data = await res.json();
-  if (!res.ok || data.ok === false) {
-    throw new Error(data.error || `Request failed (${res.status})`);
-  }
+  if (!res.ok || data.ok === false) throw new Error(data.error || `Request failed (${res.status})`);
   return data as T;
+}
+
+function isNetworkFallback(err: unknown) {
+  return (
+    err instanceof Error &&
+    (err.message === 'NO_LOCAL_API' || err.message.includes('Failed to fetch') || err.message.includes('Load failed'))
+  );
 }
 
 async function standaloneMutate(
@@ -158,9 +158,7 @@ export async function fetchState(forceSync = false): Promise<AppState> {
       if (state.connection?.webAppUrl) setSavedWebAppUrl(state.connection.webAppUrl);
       return state;
     } catch (err) {
-      if (err instanceof Error && err.message !== 'NO_LOCAL_API' && !err.message.includes('Failed to fetch')) {
-        throw err;
-      }
+      if (!isNetworkFallback(err)) throw err;
       standaloneMode = true;
     }
   }
@@ -170,7 +168,7 @@ export async function fetchState(forceSync = false): Promise<AppState> {
     try {
       return await directAppsScript(webAppUrl, 'GET');
     } catch {
-      // Fall back to cached standalone state
+      // fallback to local store
     }
   }
   return computeClientState(loadStandaloneStore(), webAppUrl);
@@ -180,14 +178,13 @@ export async function syncWithSheets(): Promise<AppState> {
   if (!standaloneMode) {
     try {
       return await request<AppState>('/api/sync', { method: 'POST' });
-    } catch {
+    } catch (err) {
+      if (!isNetworkFallback(err)) throw err;
       standaloneMode = true;
     }
   }
   const webAppUrl = getSavedWebAppUrl();
-  if (webAppUrl) {
-    return directAppsScript(webAppUrl, 'GET');
-  }
+  if (webAppUrl) return directAppsScript(webAppUrl, 'GET');
   return computeClientState(loadStandaloneStore(), '');
 }
 
@@ -201,204 +198,271 @@ export async function connectSheetsWebApp(webAppUrl: string): Promise<AppState> 
         body: JSON.stringify({ webAppUrl: trimmed }),
       });
     } catch (err) {
-      if (err instanceof Error && !err.message.includes('NO_LOCAL_API') && !err.message.includes('Failed to fetch')) {
-        throw err;
-      }
+      if (!isNetworkFallback(err)) throw err;
       standaloneMode = true;
     }
   }
-  if (!trimmed) {
-    return computeClientState(loadStandaloneStore(), '');
-  }
+  if (!trimmed) return computeClientState(loadStandaloneStore(), '');
   if (!/^https:\/\/script\.google\.com\/macros\/s\/.+\/exec/.test(trimmed)) {
     throw new Error('Enter a valid Google Apps Script /exec URL');
   }
   return directAppsScript(trimmed, 'GET');
 }
 
-export async function createTransaction(payload: {
-  type: 'Expense' | 'Income' | 'Transfer';
+export async function createExpenditure(payload: {
   title: string;
-  category?: string;
-  account?: string;
-  fromAccount?: string;
-  toAccount?: string;
+  mainCategory?: string;
+  subcategory?: string;
+  categoryLink?: string;
   amount: number;
   date: string;
   paidBy: string;
   scope: 'Shared' | 'Personal';
-  splitMode?: string;
   note?: string;
 }): Promise<AppState> {
   if (!standaloneMode) {
     try {
-      return await request<AppState>('/api/transactions', {
+      return await request<AppState>('/api/expenditures', {
         method: 'POST',
         body: JSON.stringify(payload),
       });
     } catch (err) {
-      if (err instanceof Error && !err.message.includes('NO_LOCAL_API') && !err.message.includes('Failed to fetch')) {
-        throw err;
-      }
+      if (!isNetworkFallback(err)) throw err;
       standaloneMode = true;
     }
   }
 
-  const id = `tx-${Date.now()}`;
-  return standaloneMutate('addTransaction', { ...payload, id }, (store) => {
-    if (payload.type === 'Transfer') {
-      const fromAccount = payload.fromAccount || payload.account || store.accounts[0].name;
-      const toAccount = payload.toAccount || store.accounts[1]?.name || store.accounts[0].name;
-      store.transactions.unshift(
-        {
-          id: `${id}-in`,
-          date: payload.date,
-          title: payload.title,
-          category: 'Transfer',
-          type: 'Transfer In',
-          account: toAccount,
-          amount: payload.amount,
-          paidBy: payload.paidBy,
-          scope: payload.scope,
-          splitMode: payload.splitMode || '50/50',
-          note: payload.note || '',
-          status: 'Completed',
-        },
-        {
-          id: `${id}-out`,
-          date: payload.date,
-          title: payload.title,
-          category: 'Transfer',
-          type: 'Transfer Out',
-          account: fromAccount,
-          amount: payload.amount,
-          paidBy: payload.paidBy,
-          scope: payload.scope,
-          splitMode: payload.splitMode || '50/50',
-          note: payload.note || '',
-          status: 'Completed',
+  const id = `exp-${Date.now()}`;
+  const current = loadStandaloneStore();
+  const resolved = payload.mainCategory
+    ? {
+        mainCategory: payload.mainCategory.trim(),
+        subcategory: (payload.subcategory || '').trim(),
+        fullPath: payload.subcategory?.trim()
+          ? `${payload.mainCategory.trim()}.${payload.subcategory.trim()}`
+          : payload.mainCategory.trim(),
+      }
+    : resolveCategoryLink(current.categories, payload.categoryLink || '');
+
+  const item = {
+    id,
+    date: payload.date,
+    title: payload.title.trim() || resolved.subcategory || resolved.mainCategory,
+    fullPath: resolved.fullPath,
+    mainCategory: resolved.mainCategory,
+    subcategory: resolved.subcategory,
+    amount: Math.abs(payload.amount),
+    paidBy: payload.paidBy,
+    scope: payload.scope,
+    note: payload.note || '',
+  };
+
+  return standaloneMutate('addExpenditure', item, (store) => {
+    store.expenditures.unshift(item);
+  });
+}
+
+export async function updateExpenditure(
+  id: string,
+  payload: {
+    title?: string;
+    mainCategory?: string;
+    subcategory?: string;
+    amount?: number;
+    date?: string;
+    paidBy?: string;
+    scope?: 'Shared' | 'Personal';
+    note?: string;
+  }
+): Promise<AppState> {
+  if (!standaloneMode) {
+    try {
+      return await request<AppState>(`/api/expenditures/${encodeURIComponent(id)}`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+    } catch (err) {
+      if (!isNetworkFallback(err)) throw err;
+      standaloneMode = true;
+    }
+  }
+
+  return standaloneMutate('updateExpenditure', { id, ...payload }, (store) => {
+    const idx = store.expenditures.findIndex((e) => e.id === id);
+    if (idx === -1) return;
+    const prev = store.expenditures[idx];
+    const mainCategory = payload.mainCategory ?? prev.mainCategory;
+    const subcategory = payload.subcategory ?? prev.subcategory;
+    store.expenditures[idx] = {
+      ...prev,
+      ...payload,
+      mainCategory,
+      subcategory,
+      fullPath: subcategory ? `${mainCategory}.${subcategory}` : mainCategory,
+    };
+  });
+}
+
+export async function removeExpenditure(id: string): Promise<AppState> {
+  if (!standaloneMode) {
+    try {
+      return await request<AppState>(`/api/expenditures/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      });
+    } catch (err) {
+      if (!isNetworkFallback(err)) throw err;
+      standaloneMode = true;
+    }
+  }
+  return standaloneMutate('deleteExpenditure', { id }, (store) => {
+    store.expenditures = store.expenditures.filter((e) => e.id !== id);
+  });
+}
+
+export async function createCategory(payload: {
+  kind: 'Main' | 'Sub';
+  mainCategory: string;
+  subcategory?: string;
+  monthlyLimit: number;
+  color: string;
+  icon: string;
+}): Promise<AppState> {
+  if (!standaloneMode) {
+    try {
+      return await request<AppState>('/api/categories', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    } catch (err) {
+      if (!isNetworkFallback(err)) throw err;
+      standaloneMode = true;
+    }
+  }
+
+  const mainCategory = payload.mainCategory.trim();
+  const subcategory = payload.kind === 'Sub' ? (payload.subcategory || '').trim() : '';
+  const fullPath = payload.kind === 'Sub' ? `${mainCategory}.${subcategory}` : mainCategory;
+  const item = {
+    id: `${payload.kind === 'Sub' ? 'sub' : 'cat'}-${Date.now()}`,
+    kind: payload.kind,
+    fullPath,
+    mainCategory,
+    subcategory,
+    monthlyLimit: Math.max(0, payload.monthlyLimit),
+    color: payload.color,
+    icon: payload.icon,
+  };
+
+  return standaloneMutate('addCategory', item, (store) => {
+    if (store.categories.some((c) => c.fullPath.toLowerCase() === fullPath.toLowerCase())) {
+      throw new Error(`"${fullPath}" already exists`);
+    }
+    store.categories.push(item);
+  });
+}
+
+export async function updateCategory(
+  id: string,
+  payload: {
+    mainCategory?: string;
+    subcategory?: string;
+    monthlyLimit?: number;
+    color?: string;
+    icon?: string;
+  }
+): Promise<AppState> {
+  if (!standaloneMode) {
+    try {
+      return await request<AppState>(`/api/categories/${encodeURIComponent(id)}`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+    } catch (err) {
+      if (!isNetworkFallback(err)) throw err;
+      standaloneMode = true;
+    }
+  }
+
+  return standaloneMutate('updateCategory', { id, ...payload }, (store) => {
+    const cat = store.categories.find((c) => c.id === id);
+    if (!cat) return;
+    const oldMain = cat.mainCategory;
+    const oldFull = cat.fullPath;
+    const nextMain = payload.mainCategory !== undefined ? payload.mainCategory.trim() : oldMain;
+    const nextSub = cat.kind === 'Sub' ? (payload.subcategory !== undefined ? payload.subcategory.trim() : cat.subcategory) : '';
+    const nextFull = cat.kind === 'Sub' ? `${nextMain}.${nextSub}` : nextMain;
+
+    cat.mainCategory = nextMain;
+    cat.subcategory = nextSub;
+    cat.fullPath = nextFull;
+    if (payload.monthlyLimit !== undefined) cat.monthlyLimit = Math.max(0, payload.monthlyLimit);
+    if (payload.color) cat.color = payload.color;
+    if (payload.icon) cat.icon = payload.icon;
+
+    if (cat.kind === 'Main' && nextMain !== oldMain) {
+      store.categories.forEach((c) => {
+        if (c.kind === 'Sub' && c.mainCategory === oldMain) {
+          c.mainCategory = nextMain;
+          c.fullPath = `${nextMain}.${c.subcategory}`;
         }
-      );
-    } else {
-      store.transactions.unshift({
-        id,
-        date: payload.date,
-        title: payload.title,
-        category: payload.category || 'Groceries',
-        type: payload.type,
-        account: payload.account || store.accounts[0].name,
-        amount: payload.amount,
-        paidBy: payload.paidBy,
-        scope: payload.scope,
-        splitMode: payload.splitMode || '50/50',
-        note: payload.note || '',
-        status: 'Completed',
+      });
+      store.expenditures.forEach((e) => {
+        if (e.mainCategory === oldMain) {
+          e.mainCategory = nextMain;
+          e.fullPath = e.subcategory ? `${nextMain}.${e.subcategory}` : nextMain;
+        }
+      });
+    } else if (cat.kind === 'Sub' && nextFull !== oldFull) {
+      store.expenditures.forEach((e) => {
+        if (e.fullPath === oldFull) {
+          e.mainCategory = nextMain;
+          e.subcategory = nextSub;
+          e.fullPath = nextFull;
+        }
       });
     }
   });
 }
 
-export async function removeTransaction(id: string): Promise<AppState> {
+export async function removeCategory(id: string): Promise<AppState> {
   if (!standaloneMode) {
     try {
-      return await request<AppState>(`/api/transactions/${encodeURIComponent(id)}`, {
+      return await request<AppState>(`/api/categories/${encodeURIComponent(id)}`, {
         method: 'DELETE',
       });
-    } catch {
+    } catch (err) {
+      if (!isNetworkFallback(err)) throw err;
       standaloneMode = true;
     }
   }
-  const baseId = id.replace(/-(in|out)$/, '');
-  return standaloneMutate('deleteTransaction', { id }, (store) => {
-    store.transactions = store.transactions.filter(
-      (tx) => tx.id !== id && tx.id !== `${baseId}-in` && tx.id !== `${baseId}-out`
+  return standaloneMutate('deleteCategory', { id }, (store) => {
+    const cat = store.categories.find((c) => c.id === id);
+    if (!cat) return;
+    store.categories = store.categories.filter(
+      (c) => c.id !== id && !(cat.kind === 'Main' && c.kind === 'Sub' && c.mainCategory === cat.mainCategory)
     );
   });
 }
 
-export async function saveBudgetLimit(category: string, limit: number): Promise<AppState> {
+export async function saveBudgetLimit(targetId: string, limit: number): Promise<AppState> {
   if (!standaloneMode) {
     try {
-      return await request<AppState>('/api/budgets/limit', {
+      return await request<AppState>('/api/limits', {
         method: 'PUT',
-        body: JSON.stringify({ category, limit }),
-      });
-    } catch {
-      standaloneMode = true;
-    }
-  }
-  return standaloneMutate('updateBudgetLimit', { category, limit }, (store) => {
-    if (!category || category === '__OVERALL__') {
-      store.settings.MonthlyOverallLimit = limit;
-    } else {
-      const target = store.budgets.find((b) => b.category.toLowerCase() === category.toLowerCase());
-      if (target) target.monthlyLimit = limit;
-    }
-  });
-}
-
-export async function addBudgetCategory(payload: {
-  category: string;
-  bucket: 'Needs' | 'Wants';
-  limit: number;
-  icon: string;
-  color: string;
-}): Promise<AppState> {
-  if (!standaloneMode) {
-    try {
-      return await request<AppState>('/api/budgets', {
-        method: 'POST',
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ targetId, limit }),
       });
     } catch (err) {
-      if (err instanceof Error && !err.message.includes('NO_LOCAL_API') && !err.message.includes('Failed to fetch')) {
-        throw err;
-      }
+      if (!isNetworkFallback(err)) throw err;
       standaloneMode = true;
     }
   }
-  return standaloneMutate('addCategoryBudget', payload, (store) => {
-    store.budgets.push({
-      category: payload.category,
-      icon: payload.icon,
-      bucket: payload.bucket,
-      monthlyLimit: payload.limit,
-      color: payload.color,
-    });
-  });
-}
-
-export async function createAccount(payload: {
-  name: string;
-  categoryGroup: string;
-  owner: string;
-  startingBalance: number;
-  goalAmount?: number;
-  accentColor?: string;
-}): Promise<AppState> {
-  if (!standaloneMode) {
-    try {
-      return await request<AppState>('/api/accounts', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      });
-    } catch {
-      standaloneMode = true;
+  return standaloneMutate('updateLimit', { targetId, limit }, (store) => {
+    if (!targetId || targetId === '__OVERALL__') {
+      store.settings.MonthlyBudgetLimit = limit;
+    } else {
+      const cat = store.categories.find((c) => c.id === targetId || c.fullPath === targetId);
+      if (cat) cat.monthlyLimit = limit;
     }
-  }
-  const id = `acc-${Date.now()}`;
-  return standaloneMutate('addAccount', { ...payload, id }, (store) => {
-    store.accounts.push({
-      id,
-      name: payload.name,
-      categoryGroup: payload.categoryGroup,
-      owner: payload.owner,
-      startingBalance: payload.startingBalance,
-      currency: store.settings.Currency || 'USD',
-      accentColor: payload.accentColor || '#38BDF8',
-      last4: String(Math.floor(1000 + Math.random() * 9000)),
-      goalAmount: payload.goalAmount || 0,
-    });
   });
 }
 
@@ -412,7 +476,8 @@ export async function updateMemberProfile(
         method: 'PUT',
         body: JSON.stringify(payload),
       });
-    } catch {
+    } catch (err) {
+      if (!isNetworkFallback(err)) throw err;
       standaloneMode = true;
     }
   }
@@ -424,11 +489,8 @@ export async function updateMemberProfile(
       const nextName = payload.name.trim();
       m.name = nextName;
       m.initials = nextName.slice(0, 2).toUpperCase();
-      store.transactions.forEach((tx) => {
-        if (tx.paidBy === oldName) tx.paidBy = nextName;
-      });
-      store.accounts.forEach((acc) => {
-        if (acc.owner === oldName) acc.owner = nextName;
+      store.expenditures.forEach((e) => {
+        if (e.paidBy === oldName) e.paidBy = nextName;
       });
       store.settings.HouseholdName = store.members.map((x) => x.name).join(' & ');
     }
@@ -444,7 +506,8 @@ export async function updateAppSettings(settings: Record<string, string | number
         method: 'PUT',
         body: JSON.stringify({ settings }),
       });
-    } catch {
+    } catch (err) {
+      if (!isNetworkFallback(err)) throw err;
       standaloneMode = true;
     }
   }
@@ -476,7 +539,7 @@ export async function fetchAppsScriptCode(): Promise<{ code: string }> {
     }
   }
   return {
-    code: '// Copy apps-script/Code.gs from your GitHub repo: https://github.com/AndyChenHub/budget/blob/main/apps-script/Code.gs',
+    code: '// Copy apps-script/Code.gs from https://github.com/AndyChenHub/budget/blob/main/apps-script/Code.gs',
   };
 }
 

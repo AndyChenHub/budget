@@ -10,7 +10,7 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.join(__dirname, 'data');
-const STORE_PATH = path.join(DATA_DIR, 'store.json');
+const STORE_PATH = path.join(DATA_DIR, 'store_v3.json');
 const CONFIG_PATH = path.join(DATA_DIR, 'config.json');
 const APPS_SCRIPT_PATH = path.join(__dirname, '..', 'apps-script', 'Code.gs');
 
@@ -54,7 +54,13 @@ export function loadRawStore() {
     return initial;
   }
   try {
-    return JSON.parse(fs.readFileSync(STORE_PATH, 'utf8'));
+    const parsed = JSON.parse(fs.readFileSync(STORE_PATH, 'utf8'));
+    if (!Array.isArray(parsed.categories) || !Array.isArray(parsed.expenditures)) {
+      const initial = createInitialStore();
+      fs.writeFileSync(STORE_PATH, JSON.stringify(initial, null, 2));
+      return initial;
+    }
+    return parsed;
   } catch {
     const initial = createInitialStore();
     fs.writeFileSync(STORE_PATH, JSON.stringify(initial, null, 2));
@@ -77,7 +83,10 @@ export function getAppsScriptSource() {
 }
 
 async function callAppsScript(webAppUrl, method, payload) {
-  const url = method === 'GET' ? `${webAppUrl}${webAppUrl.includes('?') ? '&' : '?'}action=sync` : webAppUrl;
+  const url =
+    method === 'GET'
+      ? `${webAppUrl}${webAppUrl.includes('?') ? '&' : '?'}action=sync`
+      : webAppUrl;
   const res = await fetch(url, {
     method,
     redirect: 'follow',
@@ -91,7 +100,7 @@ async function callAppsScript(webAppUrl, method, payload) {
     json = JSON.parse(text);
   } catch {
     throw new Error(
-      'Google Apps Script did not return valid JSON. Confirm you deployed as a Web App with access set to "Anyone" and copied the /exec URL.'
+      'Google Apps Script did not return valid JSON. Confirm you deployed as Web App (Access: Anyone) and copied the /exec URL.'
     );
   }
   if (!json.ok) {
@@ -113,25 +122,17 @@ function hydrateLocalFromRemote(remote) {
       initials: m.initials,
       accentColor: m.accentColor,
     })),
-    accounts: (remote.accounts || current.accounts).map((a) => ({
-      id: a.id,
-      name: a.name,
-      categoryGroup: a.categoryGroup,
-      owner: a.owner || 'Shared',
-      startingBalance: a.startingBalance,
-      currency: a.currency,
-      accentColor: a.accentColor,
-      last4: a.last4,
-      goalAmount: a.goalAmount,
+    categories: (remote.categories || current.categories).map((c) => ({
+      id: c.id,
+      kind: c.kind === 'Sub' ? 'Sub' : 'Main',
+      fullPath: c.fullPath,
+      mainCategory: c.mainCategory,
+      subcategory: c.subcategory || '',
+      monthlyLimit: Number(c.monthlyLimit || 0),
+      color: c.color || '#38BDF8',
+      icon: c.icon || 'tag',
     })),
-    budgets: (remote.budgets || current.budgets).map((b) => ({
-      category: b.category,
-      icon: b.icon,
-      bucket: b.bucket || 'Wants',
-      monthlyLimit: b.monthlyLimit,
-      color: b.color,
-    })),
-    transactions: remote.transactions || current.transactions,
+    expenditures: remote.expenditures || current.expenditures,
   };
   saveRawStore(next);
   return next;
@@ -177,8 +178,6 @@ export async function getFullState({ forceRemote = false } = {}) {
 
 export async function mutateState(action, payload, localMutator) {
   const config = loadConfig();
-
-  // Always apply locally first for instant parity & resilience
   const store = loadRawStore();
   localMutator(store);
   saveRawStore(store);
@@ -195,9 +194,7 @@ export async function mutateState(action, payload, localMutator) {
   }
 
   const state = await getFullState({ forceRemote: false });
-  if (syncError) {
-    state.connection.syncError = syncError;
-  }
+  if (syncError) state.connection.syncError = syncError;
   return state;
 }
 
@@ -209,7 +206,7 @@ export async function testAndSaveWebAppUrl(webAppUrl) {
   }
   if (!/^https:\/\/script\.google\.com\/macros\/s\/.+\/exec/.test(trimmed)) {
     throw new Error(
-      'Please enter a valid Google Apps Script Web App URL starting with https://script.google.com/macros/s/ and ending with /exec'
+      'Enter a valid Google Apps Script Web App URL starting with https://script.google.com/macros/s/ and ending with /exec'
     );
   }
   const remote = await callAppsScript(trimmed, 'GET');

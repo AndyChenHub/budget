@@ -3,7 +3,8 @@ import { X, Delete } from 'lucide-react';
 import { formatCompactMoney } from '../utils/format';
 
 interface SetLimitModalProps {
-  category: string; // '__OVERALL__' or category name
+  title: string;
+  isOverall?: boolean;
   currentLimit: number;
   spentThisMonth: number;
   symbol: string;
@@ -32,12 +33,10 @@ const KEY_ROWS: { key: string; sub?: string }[][] = [
 function evaluateExpression(expr: string): number | null {
   const sanitized = expr.replace(/×/g, '*').replace(/÷/g, '/').replace(/−/g, '-').trim();
   if (!sanitized) return 0;
-  // Safe simple arithmetic parser (+, -, *, /)
   if (!/^[0-9.+\-*/\s]+$/.test(sanitized)) return null;
   try {
     const tokens = sanitized.match(/(\d+\.?\d*|\.\d+|[+\-*/])/g);
     if (!tokens || tokens.length === 0) return null;
-    // Handle * and / first
     const stack: (number | string)[] = [];
     let i = 0;
     while (i < tokens.length) {
@@ -70,7 +69,8 @@ function evaluateExpression(expr: string): number | null {
 }
 
 export const SetLimitModal: React.FC<SetLimitModalProps> = ({
-  category,
+  title,
+  isOverall = false,
   currentLimit,
   spentThisMonth,
   symbol,
@@ -81,8 +81,6 @@ export const SetLimitModal: React.FC<SetLimitModalProps> = ({
   const [saving, setSaving] = useState(false);
 
   const computedValue = evaluateExpression(expr);
-  const displayTitle =
-    category === '__OVERALL__' ? 'Set a monthly limit' : `${category} limit`;
 
   function appendToken(tok: string) {
     setExpr((prev) => {
@@ -124,7 +122,6 @@ export const SetLimitModal: React.FC<SetLimitModalProps> = ({
     }
   }
 
-  // Physical keyboard support for desktop users
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === 'Escape') onClose();
@@ -154,7 +151,6 @@ export const SetLimitModal: React.FC<SetLimitModalProps> = ({
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-md overflow-hidden rounded-t-[28px] bg-[#161618] text-white shadow-2xl sm:rounded-[28px]"
       >
-        {/* Top Modal Header (Screen 5) */}
         <div className="relative flex items-center justify-center px-5 pt-5 pb-2">
           <button
             onClick={onClose}
@@ -163,11 +159,10 @@ export const SetLimitModal: React.FC<SetLimitModalProps> = ({
           >
             <X size={20} />
           </button>
-          <h2 className="text-[15px] font-semibold text-white">{displayTitle}</h2>
+          <h2 className="text-[15px] font-semibold text-white">{title || 'Set a monthly limit'}</h2>
         </div>
 
-        {/* Giant Centered Amount with Blinking Blue Caret (Screen 5) */}
-        <div className="flex flex-col items-center px-6 pt-10 pb-8">
+        <div className="flex flex-col items-center px-6 pt-8 pb-7">
           <div className="flex items-center justify-center">
             <span className="tabular-nums text-[44px] leading-none font-bold tracking-tight text-white">
               {symbol}
@@ -176,49 +171,40 @@ export const SetLimitModal: React.FC<SetLimitModalProps> = ({
             <span className="revolut-caret ml-0.5 inline-block h-11 w-[3px] rounded-full bg-[#2F7CF6]" />
           </div>
 
-          <p
-            className={`mt-3 text-xs font-medium ${
-              isUnderSpent ? 'text-amber-400' : 'text-white/50'
-            }`}
-          >
+          <p className={`mt-3 text-xs font-medium ${isUnderSpent ? 'text-amber-400' : 'text-white/50'}`}>
             Spent this month: {formatCompactMoney(spentThisMonth, symbol)}
             {computedValue !== null && /[+−×÷]/.test(expr)
               ? ` · = ${formatCompactMoney(computedValue, symbol)}`
               : ''}
           </p>
 
-          {/* Quick Limit Presets */}
           <div className="mt-5 flex items-center gap-2">
-            {(category === '__OVERALL__' ? [2500, 3500, 4200, 5000] : [200, 400, 650, 1000]).map(
-              (preset) => (
-                <button
-                  key={preset}
-                  type="button"
-                  onClick={() => setExpr(String(preset))}
-                  className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
-                    expr === String(preset)
-                      ? 'bg-white text-black'
-                      : 'bg-white/10 text-white/75 hover:bg-white/18'
-                  }`}
-                >
-                  {symbol}
-                  {preset.toLocaleString()}
-                </button>
-              )
-            )}
+            {(isOverall ? [3000, 4000, 4800, 6000] : [200, 400, 750, 1500]).map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => setExpr(String(preset))}
+                className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                  expr === String(preset)
+                    ? 'bg-white text-black'
+                    : 'bg-white/10 text-white/75 hover:bg-white/18'
+                }`}
+              >
+                {symbol}
+                {preset.toLocaleString()}
+              </button>
+            ))}
           </div>
 
-          {/* Crisp Full-Width White Pill CTA (Screen 5) */}
           <button
             onClick={handleConfirm}
             disabled={saving || computedValue === null}
             className="mt-6 w-full rounded-full bg-white py-3.5 text-[15px] font-bold text-black transition hover:bg-white/90 active:scale-[0.98] disabled:opacity-40"
           >
-            {saving ? 'Updating Sheet...' : 'Set limit'}
+            {saving ? 'Updating...' : 'Set limit'}
           </button>
         </div>
 
-        {/* Revolut Calculator Operator Bar (Screen 5) */}
         <div className="grid grid-cols-5 border-y border-white/8 bg-[#1E1E22] py-2.5 text-center">
           {['+', '−', '×', '÷', '='].map((op) => (
             <button
@@ -232,7 +218,6 @@ export const SetLimitModal: React.FC<SetLimitModalProps> = ({
           ))}
         </div>
 
-        {/* Authentic iOS / Revolut Numeric Keypad (Screen 5) */}
         <div className="bg-[#242428] p-2 pb-5">
           <div className="grid grid-cols-3 gap-2">
             {KEY_ROWS.flat().map(({ key, sub }) => (

@@ -5,9 +5,11 @@ import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { resolveCategoryLink } from './seedData.js';
 import {
   getAppsScriptSource,
   getFullState,
+  loadRawStore,
   mutateState,
   testAndSaveWebAppUrl,
 } from './sheetsClient.js';
@@ -20,7 +22,7 @@ const WEB_PORT = Number(process.env.WEB_PORT || 5173);
 app.use(cors());
 app.use(express.json({ limit: '1mb' }));
 
-// Connected phones/clients for real-time SSE sync
+// Connected phones/devices for real-time SSE sync
 const sseClients = new Map();
 let clientCounter = 1;
 
@@ -43,7 +45,7 @@ function broadcastEvent(eventName, data) {
     try {
       client.res.write(payload);
     } catch {
-      // Ignore closed streams
+      // ignore closed stream
     }
   }
 }
@@ -58,7 +60,6 @@ function getLanAddresses() {
       }
     }
   }
-  // Prefer home Wi-Fi / LAN subnets (192.168.x.x, 10.x.x.x) over virtual adapters (172.16-31.x.x)
   ips.sort((a, b) => {
     const score = (x) =>
       (x.address.startsWith('192.168.') ? 3 : x.address.startsWith('10.') ? 2 : 1) +
@@ -68,7 +69,6 @@ function getLanAddresses() {
   return ips;
 }
 
-// SSE live sync channel for multi-phone instant updates
 app.get('/api/events', (req, res) => {
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
@@ -147,79 +147,228 @@ app.post('/api/connect', async (req, res) => {
   }
 });
 
-app.post('/api/transactions', async (req, res) => {
+// --- EXPENDITURES CRUD ---
+app.post('/api/expenditures', async (req, res) => {
   try {
     const body = req.body || {};
     const amount = Math.abs(Number(body.amount || 0));
     if (!amount || Number.isNaN(amount)) {
       return res.status(400).json({ ok: false, error: 'Amount must be greater than 0' });
     }
-    const date = body.date || new Date().toISOString().slice(0, 10);
-    const id = body.id || `tx-${Date.now()}`;
-    const paidBy = body.paidBy || 'Alex';
-    const scope = body.scope || 'Shared';
-    const splitMode = body.splitMode || (scope === 'Personal' ? 'Personal' : '50/50');
-    const note = body.note || '';
-    const status = body.status || 'Completed';
-
-    const payload = { ...body, id, date, amount, paidBy, scope, splitMode, note, status };
-
-    const state = await mutateState('addTransaction', payload, (store) => {
-      if (body.type === 'Transfer') {
-        const fromAccount = body.fromAccount || body.account;
-        const toAccount = body.toAccount;
-        if (!fromAccount || !toAccount || fromAccount === toAccount) {
-          throw new Error('Transfer requires two different accounts');
+    const current = loadRawStore();
+    const resolved = body.mainCategory
+      ? {
+          mainCategory: String(body.mainCategory).trim(),
+          subcategory: String(body.subcategory || '').trim(),
+          fullPath: body.subcategory
+            ? `${String(body.mainCategory).trim()}.${String(body.subcategory).trim()}`
+            : String(body.mainCategory).trim(),
         }
-        const title = body.title || `${fromAccount} -> ${toAccount}`;
-        store.transactions.unshift(
-          {
-            id: `${id}-in`,
-            date,
-            title,
-            category: 'Transfer',
-            type: 'Transfer In',
-            account: toAccount,
-            amount,
-            paidBy,
-            scope,
-            splitMode,
-            note,
-            status,
-          },
-          {
-            id: `${id}-out`,
-            date,
-            title,
-            category: 'Transfer',
-            type: 'Transfer Out',
-            account: fromAccount,
-            amount,
-            paidBy,
-            scope,
-            splitMode,
-            note,
-            status,
+      : resolveCategoryLink(current.categories, body.categoryLink || body.fullPath);
+
+    const id = body.id || `exp-${Date.now()}`;
+    const date = body.date || new Date().toISOString().slice(0, 10);
+    const title = String(body.title || resolved.subcategory || resolved.mainCategory).trim();
+    const paidBy = String(body.paidBy || current.members[0]?.name || 'Alex').trim();
+    const scope = body.scope === 'Personal' ? 'Personal' : 'Shared';
+    const note = String(body.note || '').trim();
+
+    const item = {
+      id,
+      date,
+      title,
+      fullPath: resolved.fullPath,
+      mainCategory: resolved.mainCategory,
+      subcategory: resolved.subcategory,
+      amount,
+      paidBy,
+      scope,
+      note,
+    };
+
+    const state = await mutateState('addExpenditure', item, (store) => {
+      store.expenditures.unshift(item);
+    });
+
+    broadcastEvent('state', state);
+    res.json({ ok: true, ...state, presence: getPresenceList() });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message });
+  }
+});
+
+app.put('/api/expenditures/:id', async (req, res) => {
+  try {
+    const targetId = req.params.id;
+    const body = req.body || {};
+    const current = loadRawStore();
+    const existing = current.expenditures.find((e) => e.id === targetId);
+    if (!existing) return res.status(404).json({ ok: false, error: 'Expenditure not found' });
+
+    const amount = body.amount !== undefined ? Math.abs(Number(body.amount)) : existing.amount;
+    if (!amount || Number.isNaN(amount)) {
+      return res.status(400).json({ ok: false, error: 'Amount must be greater than 0' });
+    }
+
+    const resolved =
+      body.mainCategory !== undefined
+        ? {
+            mainCategory: String(body.mainCategory).trim(),
+            subcategory: String(body.subcategory || '').trim(),
+            fullPath: body.subcategory
+              ? `${String(body.mainCategory).trim()}.${String(body.subcategory).trim()}`
+              : String(body.mainCategory).trim(),
           }
-        );
-      } else {
-        const type = body.type === 'Income' ? 'Income' : 'Expense';
-        const category = body.category || (type === 'Income' ? 'Salary' : 'Groceries');
-        const account = body.account || 'Joint Account';
-        const title = body.title || category;
-        store.transactions.unshift({
-          id,
-          date,
-          title,
-          category,
-          type,
-          account,
-          amount,
-          paidBy,
-          scope,
-          splitMode,
-          note,
-          status,
+        : body.categoryLink || body.fullPath
+        ? resolveCategoryLink(current.categories, body.categoryLink || body.fullPath)
+        : {
+            fullPath: existing.fullPath,
+            mainCategory: existing.mainCategory,
+            subcategory: existing.subcategory,
+          };
+
+    const updated = {
+      id: targetId,
+      date: body.date ?? existing.date,
+      title: String(body.title ?? existing.title).trim() || resolved.subcategory || resolved.mainCategory,
+      fullPath: resolved.fullPath,
+      mainCategory: resolved.mainCategory,
+      subcategory: resolved.subcategory,
+      amount,
+      paidBy: String(body.paidBy ?? existing.paidBy).trim(),
+      scope: (body.scope ?? existing.scope) === 'Personal' ? 'Personal' : 'Shared',
+      note: String(body.note ?? existing.note).trim(),
+    };
+
+    const state = await mutateState('updateExpenditure', updated, (store) => {
+      const idx = store.expenditures.findIndex((e) => e.id === targetId);
+      if (idx !== -1) store.expenditures[idx] = updated;
+    });
+
+    broadcastEvent('state', state);
+    res.json({ ok: true, ...state, presence: getPresenceList() });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message });
+  }
+});
+
+app.delete('/api/expenditures/:id', async (req, res) => {
+  try {
+    const targetId = req.params.id;
+    const state = await mutateState('deleteExpenditure', { id: targetId }, (store) => {
+      store.expenditures = store.expenditures.filter((e) => e.id !== targetId);
+    });
+    broadcastEvent('state', state);
+    res.json({ ok: true, ...state, presence: getPresenceList() });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message });
+  }
+});
+
+// --- CATEGORIES & SUBCATEGORIES CRUD ---
+app.post('/api/categories', async (req, res) => {
+  try {
+    const body = req.body || {};
+    const kind = body.kind === 'Sub' ? 'Sub' : 'Main';
+    const mainCategory = String(body.mainCategory || '').trim();
+    const subcategory = kind === 'Sub' ? String(body.subcategory || '').trim() : '';
+    if (!mainCategory) return res.status(400).json({ ok: false, error: 'Main category name is required' });
+    if (kind === 'Sub' && !subcategory) {
+      return res.status(400).json({ ok: false, error: 'Subcategory name is required' });
+    }
+    const fullPath = kind === 'Sub' ? `${mainCategory}.${subcategory}` : mainCategory;
+    const id = body.id || `${kind === 'Sub' ? 'sub' : 'cat'}-${Date.now()}`;
+    const item = {
+      id,
+      kind,
+      fullPath,
+      mainCategory,
+      subcategory,
+      monthlyLimit: Math.max(0, Number(body.monthlyLimit || 0)),
+      color: body.color || '#38BDF8',
+      icon: body.icon || 'tag',
+    };
+
+    const state = await mutateState('addCategory', item, (store) => {
+      if (store.categories.some((c) => c.fullPath.toLowerCase() === fullPath.toLowerCase())) {
+        throw new Error(`"${fullPath}" already exists`);
+      }
+      // If adding a Sub under a Main that doesn't exist yet, create the Main automatically too
+      if (
+        kind === 'Sub' &&
+        !store.categories.some((c) => c.kind === 'Main' && c.mainCategory.toLowerCase() === mainCategory.toLowerCase())
+      ) {
+        store.categories.push({
+          id: `cat-${Date.now() - 1}`,
+          kind: 'Main',
+          fullPath: mainCategory,
+          mainCategory,
+          subcategory: '',
+          monthlyLimit: item.monthlyLimit,
+          color: item.color,
+          icon: item.icon,
+        });
+      }
+      store.categories.push(item);
+    });
+
+    broadcastEvent('state', state);
+    res.json({ ok: true, ...state, presence: getPresenceList() });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message });
+  }
+});
+
+app.put('/api/categories/:id', async (req, res) => {
+  try {
+    const targetId = req.params.id;
+    const body = req.body || {};
+
+    const state = await mutateState('updateCategory', { id: targetId, ...body }, (store) => {
+      const cat = store.categories.find((c) => c.id === targetId);
+      if (!cat) throw new Error('Category not found');
+
+      const oldMain = cat.mainCategory;
+      const oldFull = cat.fullPath;
+      const nextMain = body.mainCategory !== undefined ? String(body.mainCategory).trim() : oldMain;
+      const nextSub =
+        cat.kind === 'Sub'
+          ? body.subcategory !== undefined
+            ? String(body.subcategory).trim()
+            : cat.subcategory
+          : '';
+      if (!nextMain) throw new Error('Category name cannot be empty');
+      if (cat.kind === 'Sub' && !nextSub) throw new Error('Subcategory name cannot be empty');
+
+      const nextFull = cat.kind === 'Sub' ? `${nextMain}.${nextSub}` : nextMain;
+      cat.mainCategory = nextMain;
+      cat.subcategory = nextSub;
+      cat.fullPath = nextFull;
+      if (body.monthlyLimit !== undefined) cat.monthlyLimit = Math.max(0, Number(body.monthlyLimit));
+      if (body.color) cat.color = body.color;
+      if (body.icon) cat.icon = body.icon;
+
+      // Cascade renames cleanly across child subcategories and linked expenditures!
+      if (cat.kind === 'Main' && nextMain !== oldMain) {
+        store.categories.forEach((c) => {
+          if (c.kind === 'Sub' && c.mainCategory === oldMain) {
+            c.mainCategory = nextMain;
+            c.fullPath = `${nextMain}.${c.subcategory}`;
+          }
+        });
+        store.expenditures.forEach((e) => {
+          if (e.mainCategory === oldMain) {
+            e.mainCategory = nextMain;
+            e.fullPath = e.subcategory ? `${nextMain}.${e.subcategory}` : nextMain;
+          }
+        });
+      } else if (cat.kind === 'Sub' && nextFull !== oldFull) {
+        store.expenditures.forEach((e) => {
+          if (e.fullPath === oldFull) {
+            e.mainCategory = nextMain;
+            e.subcategory = nextSub;
+            e.fullPath = nextFull;
+          }
         });
       }
     });
@@ -231,15 +380,19 @@ app.post('/api/transactions', async (req, res) => {
   }
 });
 
-app.delete('/api/transactions/:id', async (req, res) => {
+app.delete('/api/categories/:id', async (req, res) => {
   try {
     const targetId = req.params.id;
-    const baseId = targetId.replace(/-(in|out)$/, '');
-
-    const state = await mutateState('deleteTransaction', { id: targetId }, (store) => {
-      store.transactions = store.transactions.filter(
-        (tx) => tx.id !== targetId && tx.id !== `${baseId}-in` && tx.id !== `${baseId}-out`
-      );
+    const state = await mutateState('deleteCategory', { id: targetId }, (store) => {
+      const cat = store.categories.find((c) => c.id === targetId);
+      if (!cat) return;
+      store.categories = store.categories.filter((c) => {
+        if (c.id === targetId) return false;
+        if (cat.kind === 'Main' && c.kind === 'Sub' && c.mainCategory === cat.mainCategory) {
+          return false;
+        }
+        return true;
+      });
     });
 
     broadcastEvent('state', state);
@@ -249,81 +402,23 @@ app.delete('/api/transactions/:id', async (req, res) => {
   }
 });
 
-app.put('/api/budgets/limit', async (req, res) => {
+// --- LIMITS, MEMBERS, SETTINGS ---
+app.put('/api/limits', async (req, res) => {
   try {
-    const { category, limit } = req.body || {};
+    const { targetId, limit } = req.body || {};
     const numLimit = Number(limit);
     if (Number.isNaN(numLimit) || numLimit < 0) {
       return res.status(400).json({ ok: false, error: 'Limit must be a valid non-negative number' });
     }
 
-    const state = await mutateState('updateBudgetLimit', { category, limit: numLimit }, (store) => {
-      if (!category || category === '__OVERALL__') {
-        store.settings.MonthlyOverallLimit = numLimit;
+    const state = await mutateState('updateLimit', { targetId, limit: numLimit }, (store) => {
+      if (!targetId || targetId === '__OVERALL__') {
+        store.settings.MonthlyBudgetLimit = numLimit;
       } else {
-        const target = store.budgets.find((b) => b.category.toLowerCase() === String(category).toLowerCase());
-        if (!target) throw new Error(`Category not found: ${category}`);
-        target.monthlyLimit = numLimit;
+        const cat = store.categories.find((c) => c.id === targetId || c.fullPath === targetId);
+        if (!cat) throw new Error('Category not found');
+        cat.monthlyLimit = numLimit;
       }
-    });
-
-    broadcastEvent('state', state);
-    res.json({ ok: true, ...state, presence: getPresenceList() });
-  } catch (err) {
-    res.status(400).json({ ok: false, error: err.message });
-  }
-});
-
-app.post('/api/budgets', async (req, res) => {
-  try {
-    const { category, icon = 'tag', bucket = 'Wants', limit = 200, color = '#38BDF8' } = req.body || {};
-    const cleanName = String(category || '').trim();
-    if (!cleanName) return res.status(400).json({ ok: false, error: 'Category name is required' });
-
-    const state = await mutateState(
-      'addCategoryBudget',
-      { category: cleanName, icon, bucket, limit: Number(limit), color },
-      (store) => {
-        if (store.budgets.some((b) => b.category.toLowerCase() === cleanName.toLowerCase())) {
-          throw new Error('Category already exists');
-        }
-        store.budgets.push({
-          category: cleanName,
-          icon,
-          bucket: bucket === 'Needs' ? 'Needs' : 'Wants',
-          monthlyLimit: Number(limit),
-          color,
-        });
-      }
-    );
-
-    broadcastEvent('state', state);
-    res.json({ ok: true, ...state, presence: getPresenceList() });
-  } catch (err) {
-    res.status(400).json({ ok: false, error: err.message });
-  }
-});
-
-app.post('/api/accounts', async (req, res) => {
-  try {
-    const body = req.body || {};
-    const name = String(body.name || '').trim();
-    if (!name) return res.status(400).json({ ok: false, error: 'Account name is required' });
-    const id = body.id || `acc-${Date.now()}`;
-    const account = {
-      id,
-      name,
-      categoryGroup: body.categoryGroup || 'Pocket',
-      owner: body.owner || 'Shared',
-      startingBalance: Number(body.startingBalance || 0),
-      currency: body.currency || 'USD',
-      accentColor: body.accentColor || '#38BDF8',
-      last4: body.last4 || String(Math.floor(1000 + Math.random() * 9000)),
-      goalAmount: Number(body.goalAmount || 0),
-    };
-
-    const state = await mutateState('addAccount', account, (store) => {
-      store.accounts.push(account);
     });
 
     broadcastEvent('state', state);
@@ -349,11 +444,8 @@ app.put('/api/members/:id', async (req, res) => {
           const nextName = String(name).trim();
           m.name = nextName;
           m.initials = nextName.slice(0, 2).toUpperCase();
-          store.transactions.forEach((tx) => {
-            if (tx.paidBy === oldName) tx.paidBy = nextName;
-          });
-          store.accounts.forEach((acc) => {
-            if (acc.owner === oldName) acc.owner = nextName;
+          store.expenditures.forEach((e) => {
+            if (e.paidBy === oldName) e.paidBy = nextName;
           });
           store.settings.HouseholdName = store.members.map((x) => x.name).join(' & ');
         }
@@ -395,5 +487,5 @@ if (fs.existsSync(distDir)) {
 app.listen(PORT, '0.0.0.0', () => {
   const ips = getLanAddresses();
   const primary = ips[0]?.address || 'localhost';
-  console.log(`Revolut Budget OS API listening on http://localhost:${PORT} (LAN: http://${primary}:${PORT})`);
+  console.log(`Revolut Budget API listening on http://localhost:${PORT} (LAN: http://${primary}:${PORT})`);
 });
