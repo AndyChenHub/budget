@@ -279,7 +279,7 @@ export const CategoriesManagerScreen: React.FC<CategoriesManagerScreenProps> = (
           <form
             onSubmit={handleSubmit}
             onClick={(e) => e.stopPropagation()}
-            className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-t-[28px] bg-[#16161A] p-5 pb-8 sm:rounded-[28px]"
+            className="safe-bottom max-h-[90vh] w-full max-w-md overflow-y-auto rounded-t-[28px] bg-[#16161A] p-5 sm:rounded-[28px]"
           >
             <div className="mb-4 flex items-center justify-between">
               <div>

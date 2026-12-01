@@ -14,9 +14,10 @@ import {
   Users,
 } from 'lucide-react';
 import type { AppState } from '../types';
-import { fetchAppsScriptCode, fetchNetworkInfo } from '../api';
+import { fetchAppsScriptCode, fetchNetworkInfo, isNativeApp } from '../api';
 import {
   CATEGORY_COLOR_SWATCHES,
+  copyToClipboard,
   formatCompactMoney,
   renderCategoryIcon,
 } from '../utils/format';
@@ -116,11 +117,14 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
 
     fetchNetworkInfo()
       .then((net) => {
-        const base =
-          net.primaryIp && net.primaryIp !== 'localhost'
-            ? `http://${net.primaryIp}:${window.location.port || net.webPort}`
-            : window.location.origin;
-        const u = new URL(base);
+        const useDeepLink = isNativeApp() || window.location.protocol === 'capacitor:';
+        const u = useDeepLink
+          ? new URL('revolutbudget://pair')
+          : new URL(
+              net.primaryIp && net.primaryIp !== 'localhost'
+                ? `http://${net.primaryIp}:${window.location.port || net.webPort}`
+                : window.location.origin
+            );
         u.searchParams.set('member', partnerName);
         if (state.settings.PairCode) u.searchParams.set('pair', state.settings.PairCode);
         if (webAppUrl.trim()) u.searchParams.set('webapp', webAppUrl.trim());
@@ -236,9 +240,11 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
 
   async function handleCopyScript() {
     if (!scriptCode) return;
-    await navigator.clipboard.writeText(scriptCode);
-    setCopiedScript(true);
-    setTimeout(() => setCopiedScript(false), 2000);
+    const ok = await copyToClipboard(scriptCode);
+    if (ok) {
+      setCopiedScript(true);
+      setTimeout(() => setCopiedScript(false), 2000);
+    }
   }
 
   const numLimit = Number(monthlyLimit) || 0;
@@ -257,7 +263,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
         step === 1 ? 'revolut-home-bg' : 'bg-black'
       }`}
     >
-      <div className="safe-top mx-auto flex h-full w-full max-w-[430px] flex-col justify-between overflow-y-auto px-5 pb-7">
+      <div className="safe-top safe-bottom mx-auto flex h-full w-full max-w-[430px] flex-col justify-between overflow-y-auto px-5">
         {/* Top Progress Header */}
         <div>
           <div className="flex items-center justify-between pt-2">

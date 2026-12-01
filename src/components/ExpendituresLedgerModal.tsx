@@ -57,7 +57,7 @@ export const ExpendituresLedgerModal: React.FC<ExpendituresLedgerModalProps> = (
 
   return (
     <div className="fixed inset-0 z-50 bg-black text-white">
-      <div className="mx-auto flex h-full w-full max-w-md flex-col px-4 pt-5 pb-6">
+      <div className="safe-top safe-bottom mx-auto flex h-full w-full max-w-md flex-col px-4">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
             <button

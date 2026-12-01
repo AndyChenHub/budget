@@ -9,9 +9,11 @@ import {
   ExternalLink,
   Users,
   Cloud,
+  Link2,
 } from 'lucide-react';
 import type { AppState, NetworkInfo, PresenceClient } from '../types';
-import { fetchNetworkInfo } from '../api';
+import { fetchNetworkInfo, isNativeApp } from '../api';
+import { copyToClipboard } from '../utils/format';
 
 interface PairPhoneModalProps {
   state: AppState;
@@ -19,6 +21,7 @@ interface PairPhoneModalProps {
   presence: PresenceClient[];
   onClose: () => void;
   onSelectLocalMember: (name: string) => void;
+  onImportPairLink?: (rawLink: string) => Promise<void>;
 }
 
 export const PairPhoneModal: React.FC<PairPhoneModalProps> = ({
@@ -27,6 +30,7 @@ export const PairPhoneModal: React.FC<PairPhoneModalProps> = ({
   presence,
   onClose,
   onSelectLocalMember,
+  onImportPairLink,
 }) => {
   const [network, setNetwork] = useState<NetworkInfo | null>(null);
   const partnerDefault =
@@ -34,6 +38,11 @@ export const PairPhoneModal: React.FC<PairPhoneModalProps> = ({
   const [targetPartner, setTargetPartner] = useState(partnerDefault);
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [copied, setCopied] = useState(false);
+  const [importLink, setImportLink] = useState('');
+  const [importing, setImporting] = useState(false);
+  const [importMsg, setImportMsg] = useState('');
+
+  const nativeIos = isNativeApp();
 
   useEffect(() => {
     fetchNetworkInfo()
@@ -41,13 +50,14 @@ export const PairPhoneModal: React.FC<PairPhoneModalProps> = ({
       .catch(() => setNetwork(null));
   }, []);
 
-  const baseUrl =
-    network && network.primaryIp !== 'localhost'
-      ? `http://${network.primaryIp}:${window.location.port || network.webPort}`
-      : window.location.origin;
-
   const pairUrl = (() => {
-    const u = new URL(baseUrl);
+    const u = nativeIos
+      ? new URL('revolutbudget://pair')
+      : new URL(
+          network && network.primaryIp !== 'localhost'
+            ? `http://${network.primaryIp}:${window.location.port || network.webPort}`
+            : window.location.origin
+        );
     u.searchParams.set('member', targetPartner);
     if (state.settings.PairCode) u.searchParams.set('pair', state.settings.PairCode);
     if (state.connection.webAppUrl) u.searchParams.set('webapp', state.connection.webAppUrl);
@@ -55,6 +65,7 @@ export const PairPhoneModal: React.FC<PairPhoneModalProps> = ({
   })();
 
   const localPreviewUrl = (() => {
+    if (nativeIos) return '';
     const u = new URL(window.location.origin);
     u.searchParams.set('member', targetPartner);
     return u.toString();
@@ -71,12 +82,26 @@ export const PairPhoneModal: React.FC<PairPhoneModalProps> = ({
   }, [pairUrl]);
 
   async function handleCopy() {
-    try {
-      await navigator.clipboard.writeText(pairUrl);
+    const ok = await copyToClipboard(pairUrl);
+    if (ok) {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // ignore
+    }
+  }
+
+  async function handleImport(e: React.FormEvent) {
+    e.preventDefault();
+    if (!importLink.trim() || !onImportPairLink) return;
+    setImporting(true);
+    setImportMsg('');
+    try {
+      await onImportPairLink(importLink.trim());
+      setImportLink('');
+      setImportMsg('Paired & synced!');
+    } catch (err) {
+      setImportMsg(err instanceof Error ? err.message : 'Invalid pair link');
+    } finally {
+      setImporting(false);
     }
   }
 
@@ -87,7 +112,7 @@ export const PairPhoneModal: React.FC<PairPhoneModalProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-t-[28px] bg-[#141418] p-5 pb-8 text-white shadow-2xl sm:rounded-[28px]"
+        className="safe-bottom max-h-[92vh] w-full max-w-md overflow-y-auto rounded-t-[28px] bg-[#141418] p-5 text-white shadow-2xl sm:rounded-[28px]"
       >
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
@@ -169,11 +194,13 @@ export const PairPhoneModal: React.FC<PairPhoneModalProps> = ({
           )}
 
           <p className="mt-3 text-xs font-medium text-white/85">
-            Scan with {targetPartner}&apos;s iPhone or Android camera
+            {nativeIos
+              ? `Scan or share this link with ${targetPartner}'s iPhone`
+              : `Scan with ${targetPartner}'s iPhone or Android camera`}
           </p>
           <p className="mt-1 break-all font-mono text-[11px] text-sky-300">{pairUrl}</p>
 
-          <div className="mt-3.5 grid w-full grid-cols-2 gap-2">
+          <div className={`mt-3.5 grid w-full gap-2 ${localPreviewUrl ? 'grid-cols-2' : 'grid-cols-1'}`}>
             <button
               onClick={handleCopy}
               className="flex items-center justify-center gap-1.5 rounded-full bg-white py-2.5 text-xs font-bold text-black transition active:scale-95"
@@ -181,20 +208,51 @@ export const PairPhoneModal: React.FC<PairPhoneModalProps> = ({
               {copied ? <Check size={14} /> : <Copy size={14} />}
               {copied ? 'Link Copied' : 'Copy Pair Link'}
             </button>
-            <a
-              href={localPreviewUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="flex items-center justify-center gap-1.5 rounded-full bg-white/15 py-2.5 text-xs font-bold text-white transition hover:bg-white/22"
-            >
-              <ExternalLink size={14} />
-              Test {targetPartner}&apos;s View
-            </a>
+            {localPreviewUrl && (
+              <a
+                href={localPreviewUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="flex items-center justify-center gap-1.5 rounded-full bg-white/15 py-2.5 text-xs font-bold text-white transition hover:bg-white/22"
+              >
+                <ExternalLink size={14} />
+                Test {targetPartner}&apos;s View
+              </a>
+            )}
           </div>
         </div>
 
-        {/* Live Connected Devices (SSE Presence) */}
-        <div className="mt-4 rounded-2xl bg-[#1C1D24] p-3.5">
+        {/* Paste Partner Pair Link (ideal for two standalone iOS IPAs) */}
+        {onImportPairLink && (
+          <form onSubmit={handleImport} className="mt-3.5 rounded-2xl bg-[#1C1D24] p-3.5">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-white/80">
+              <Link2 size={13} className="text-sky-400" />
+              <span>Have a pair link from your partner?</span>
+            </div>
+            <div className="mt-2 flex gap-2">
+              <input
+                type="text"
+                value={importLink}
+                onChange={(e) => setImportLink(e.target.value)}
+                placeholder="Paste revolutbudget://pair or Sheet link"
+                className="min-w-0 flex-1 rounded-xl bg-black/45 px-3 py-2 font-mono text-[11px] text-white placeholder-white/35 outline-none focus:ring-2 focus:ring-blue-500"
+              />
+              <button
+                type="submit"
+                disabled={importing || !importLink.trim()}
+                className="rounded-xl bg-white px-3.5 text-xs font-bold text-black disabled:opacity-35"
+              >
+                {importing ? '...' : 'Pair'}
+              </button>
+            </div>
+            {importMsg && (
+              <p className="mt-1.5 text-[11px] font-medium text-sky-300">{importMsg}</p>
+            )}
+          </form>
+        )}
+
+        {/* Live Connected Devices */}
+        <div className="mt-3.5 rounded-2xl bg-[#1C1D24] p-3.5">
           <div className="flex items-center justify-between">
             <span className="flex items-center gap-1.5 text-xs font-semibold text-white/80">
               <Users size={14} className="text-emerald-400" />

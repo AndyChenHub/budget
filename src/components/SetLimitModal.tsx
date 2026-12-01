@@ -218,7 +218,7 @@ export const SetLimitModal: React.FC<SetLimitModalProps> = ({
           ))}
         </div>
 
-        <div className="bg-[#242428] p-2 pb-5">
+        <div className="safe-bottom bg-[#242428] p-2">
           <div className="grid grid-cols-3 gap-2">
             {KEY_ROWS.flat().map(({ key, sub }) => (
               <button

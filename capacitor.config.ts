@@ -5,8 +5,13 @@ const config: CapacitorConfig = {
   appName: 'Revolut Budget',
   webDir: 'dist',
   server: {
-    iosScheme: 'https',
+    iosScheme: 'capacitor',
     androidScheme: 'https',
+  },
+  plugins: {
+    CapacitorHttp: {
+      enabled: true,
+    },
   },
   ios: {
     backgroundColor: '#000000',

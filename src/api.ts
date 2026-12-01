@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import type { AppState, NetworkInfo, PresenceClient, SplitMode } from './types';
 import {
   computeClientState,
@@ -6,17 +7,26 @@ import {
   resolveCategoryLink,
   type RawStore,
 } from './utils/sheetEngine';
+import bundledAppsScript from '../apps-script/Code.gs?raw';
 
 const STORE_KEY = 'revolut_budget_standalone_store_v3';
 const WEBAPP_KEY = 'revolut_budget_webapp_url';
 
-let standaloneMode =
-  typeof window !== 'undefined' &&
-  (window.location.protocol === 'capacitor:' ||
-    window.location.protocol === 'file:' ||
-    Boolean(
-      (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.()
-    ));
+export function isNativeApp(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    if (Capacitor.isNativePlatform()) return true;
+  } catch {
+    // ignore
+  }
+  return window.location.protocol === 'capacitor:' || window.location.protocol === 'file:';
+}
+
+let standaloneMode = isNativeApp();
+
+export function isStandaloneMode(): boolean {
+  return standaloneMode;
+}
 
 function loadStandaloneStore(): RawStore {
   try {
@@ -165,11 +175,11 @@ export async function fetchState(forceSync = false): Promise<AppState> {
   }
 
   const webAppUrl = getSavedWebAppUrl();
-  if (webAppUrl && forceSync) {
+  if (webAppUrl && (forceSync || standaloneMode)) {
     try {
       return await directAppsScript(webAppUrl, 'GET');
     } catch {
-      // fallback to local store
+      // fallback to local store if temporarily offline
     }
   }
   return computeClientState(loadStandaloneStore(), webAppUrl);
@@ -569,12 +579,24 @@ export async function fetchNetworkInfo(): Promise<NetworkInfo> {
       primaryIp: 'localhost',
       webPort: 5173,
       apiPort: 4000,
-      lanUrl: window.location.origin,
+      lanUrl: isNativeApp() ? '' : window.location.origin,
       interfaces: [],
       presence: [],
     };
   }
-  return request<NetworkInfo>('/api/network');
+  try {
+    return await request<NetworkInfo>('/api/network');
+  } catch {
+    standaloneMode = true;
+    return {
+      primaryIp: 'localhost',
+      webPort: 5173,
+      apiPort: 4000,
+      lanUrl: isNativeApp() ? '' : window.location.origin,
+      interfaces: [],
+      presence: [],
+    };
+  }
 }
 
 export async function fetchAppsScriptCode(): Promise<{ code: string }> {
@@ -582,11 +604,11 @@ export async function fetchAppsScriptCode(): Promise<{ code: string }> {
     try {
       return await request<{ code: string }>('/api/apps-script');
     } catch {
-      // fall through
+      // fall through to bundled Code.gs
     }
   }
   return {
-    code: '// Copy apps-script/Code.gs from https://github.com/AndyChenHub/budget/blob/main/apps-script/Code.gs',
+    code: bundledAppsScript,
   };
 }
 

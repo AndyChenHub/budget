@@ -55,6 +55,10 @@
   padding-top: max(1rem, env(safe-area-inset-top));
 }
 
+.safe-bottom {
+  padding-bottom: max(1.5rem, env(safe-area-inset-bottom));
+}
+
 @keyframes caretBlink {
   0%, 49% { opacity: 1; }
   50%, 100% { opacity: 0; }

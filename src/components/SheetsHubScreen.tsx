@@ -12,8 +12,8 @@ import {
   Settings2,
 } from 'lucide-react';
 import type { AppState } from '../types';
-import { fetchAppsScriptCode } from '../api';
-import { formatCompactMoney, formatMoney } from '../utils/format';
+import { fetchAppsScriptCode, isNativeApp } from '../api';
+import { copyToClipboard, formatCompactMoney, formatMoney } from '../utils/format';
 
 interface SheetsHubScreenProps {
   state: AppState;
@@ -62,9 +62,11 @@ export const SheetsHubScreen: React.FC<SheetsHubScreenProps> = ({
 
   async function handleCopyScript() {
     if (!scriptCode) return;
-    await navigator.clipboard.writeText(scriptCode);
-    setCopiedScript(true);
-    setTimeout(() => setCopiedScript(false), 2500);
+    const ok = await copyToClipboard(scriptCode);
+    if (ok) {
+      setCopiedScript(true);
+      setTimeout(() => setCopiedScript(false), 2500);
+    }
   }
 
   async function handleConnect(e: React.FormEvent) {
@@ -105,7 +107,7 @@ export const SheetsHubScreen: React.FC<SheetsHubScreenProps> = ({
     }
   }
 
-  function handleExportCsv() {
+  async function handleExportCsv() {
     const p1 = state.members[0]?.name || 'Person 1';
     const p2 = state.members[1]?.name || 'Person 2';
     const headers = ['Kind', 'FullPath', 'MainCategory', 'Subcategory', 'Limit', p1, p2, 'TotalSpent', 'Remaining', 'Status'];
@@ -122,11 +124,30 @@ export const SheetsHubScreen: React.FC<SheetsHubScreenProps> = ({
       c.status,
     ]);
     const csv = [headers, ...rows].map((r) => r.join(',')).join('\n');
+    const filename = `budget-breakdown-${state.settings.ActiveMonthStart?.slice(0, 7) || 'export'}.csv`;
+
+    if (isNativeApp()) {
+      try {
+        if (navigator.share) {
+          await navigator.share({ title: filename, text: csv });
+          return;
+        }
+      } catch {
+        // User cancelled or share unsupported; fall back to clipboard
+      }
+      const copied = await copyToClipboard(csv);
+      setStatusMsg({
+        type: copied ? 'ok' : 'err',
+        text: copied ? 'CSV copied to clipboard (paste into Notes or Sheets).' : 'Could not export CSV.',
+      });
+      return;
+    }
+
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `budget-breakdown-${state.settings.ActiveMonthStart?.slice(0, 7) || 'export'}.csv`;
+    a.download = filename;
     a.click();
     URL.revokeObjectURL(url);
   }
@@ -438,9 +459,15 @@ export const SheetsHubScreen: React.FC<SheetsHubScreenProps> = ({
           </div>
 
           <div>
-            <p className="mb-1.5 text-xs text-white/55">Shared Split Rule</p>
-            <div className="grid grid-cols-2 gap-2">
-              {(['50/50', 'Proportional'] as const).map((rule) => (
+            <p className="mb-1.5 text-xs text-white/55">Default Split for New Expenses</p>
+            <div className="grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  ['50/50', '50 / 50'],
+                  ['Proportional', 'By income'],
+                  ['Custom', 'Custom %'],
+                ] as const
+              ).map(([rule, label]) => (
                 <button
                   key={rule}
                   onClick={() => onUpdateSettings({ SplitRule: rule })}
@@ -450,7 +477,7 @@ export const SheetsHubScreen: React.FC<SheetsHubScreenProps> = ({
                       : 'bg-[#222229] text-white/70 hover:bg-[#2E2E38]'
                   }`}
                 >
-                  {rule === 'Proportional' ? 'Proportional (by income)' : '50 / 50 Equal'}
+                  {label}
                 </button>
               ))}
             </div>

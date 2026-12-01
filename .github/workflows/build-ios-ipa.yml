@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   build-ios-ipa:
-    name: Build Unsigned RevolutBudget.ipa
+    name: Build & Verify RevolutBudget.ipa
     runs-on: macos-latest
 
     steps:
@@ -37,9 +37,9 @@ jobs:
           fi
           npx cap sync ios
 
-      - name: Configure iOS app icon and Info.plist
+      - name: Configure iOS app icon, dark launch screen, and Info.plist
         run: |
-          # Install 1024x1024 App Icon if present
+          # 1. Install 1024x1024 RGB App Icon (no alpha channel)
           if [ -f "resources/icon.png" ]; then
             ICON_DIR="ios/App/App/Assets.xcassets/AppIcon.appiconset"
             mkdir -p "$ICON_DIR"
@@ -62,59 +62,183 @@ jobs:
           EOF
           fi
 
-          # Configure Info.plist for dark Revolut status bar & LAN partner pairing
+          # 2. Pure-black Revolut LaunchScreen (eliminates bright white flash on iPhone launch)
+          LAUNCH_SB="ios/App/App/Base.lproj/LaunchScreen.storyboard"
+          if [ -f "$LAUNCH_SB" ]; then
+            cat > "$LAUNCH_SB" << 'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <document type="com.apple.InterfaceBuilder3.CocoaTouch.Storyboard.XIB" version="3.0" toolsVersion="21507" targetRuntime="iOS.CocoaTouch" propertyAccessControl="none" useAutolayout="YES" launchScreen="YES" useTraitCollections="YES" useSafeAreas="YES" colorMatched="YES" initialViewController="01J-lp-oVM">
+              <device id="retina6_12" orientation="portrait" appearance="dark"/>
+              <dependencies>
+                  <deployment identifier="iOS"/>
+                  <plugIn identifier="com.apple.InterfaceBuilder.IBCocoaTouchPlugin" version="21505"/>
+                  <capability name="Safe area layout guides" minToolsVersion="9.0"/>
+                  <capability name="documents saved in the Xcode 8 format" minToolsVersion="8.0"/>
+              </dependencies>
+              <scenes>
+                  <scene sceneID="EHf-IW-A2E">
+                      <objects>
+                          <viewController id="01J-lp-oVM" sceneMemberID="viewController">
+                              <view key="view" contentMode="scaleToFill" id="Ze5-6b-2t3">
+                                  <rect key="frame" x="0.0" y="0.0" width="393" height="852"/>
+                                  <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/>
+                                  <viewLayoutGuide key="safeArea" id="Bcu-3y-fUS"/>
+                                  <color key="backgroundColor" red="0.0" green="0.0" blue="0.0" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
+                              </view>
+                          </viewController>
+                          <placeholder placeholderIdentifier="IBFirstResponder" id="iYj-Kq-Ea1" userLabel="First Responder" sceneMemberID="firstResponder"/>
+                      </objects>
+                      <point key="canvasLocation" x="53" y="375"/>
+                  </scene>
+              </scenes>
+          </document>
+          EOF
+          fi
+
+          # 3. Configure Info.plist for dark status bar, LAN Wi-Fi sync, custom URL scheme & build version
           PLIST="ios/App/App/Info.plist"
           /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName Revolut Budget" "$PLIST" 2>/dev/null || \
             /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string Revolut Budget" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 1.0.0" "$PLIST" 2>/dev/null || \
+            /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string 1.0.0" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${{ github.run_number }}" "$PLIST" 2>/dev/null || \
+            /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string ${{ github.run_number }}" "$PLIST"
           /usr/libexec/PlistBuddy -c "Set :UIStatusBarStyle UIStatusBarStyleLightContent" "$PLIST" 2>/dev/null || \
             /usr/libexec/PlistBuddy -c "Add :UIStatusBarStyle string UIStatusBarStyleLightContent" "$PLIST"
           /usr/libexec/PlistBuddy -c "Set :UIViewControllerBasedStatusBarAppearance false" "$PLIST" 2>/dev/null || \
             /usr/libexec/PlistBuddy -c "Add :UIViewControllerBasedStatusBarAppearance bool false" "$PLIST"
-          /usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string Sync household budget in real time with your partner on the same Wi-Fi network." "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Set :ITSAppUsesNonExemptEncryption false" "$PLIST" 2>/dev/null || \
+            /usr/libexec/PlistBuddy -c "Add :ITSAppUsesNonExemptEncryption bool false" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :NSLocalNetworkUsageDescription Sync household budget in real time with your partner on the same Wi-Fi network." "$PLIST" 2>/dev/null || \
+            /usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string Sync household budget in real time with your partner on the same Wi-Fi network." "$PLIST"
 
-      - name: Build unsigned iOS Release app with Xcode
+          # Allow local Wi-Fi HTTP sync (ATS local networking exception)
+          /usr/libexec/PlistBuddy -c "Delete :NSAppTransportSecurity" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity dict" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" "$PLIST"
+
+          # Register revolutbudget:// deep-link scheme for iPhone-to-iPhone partner pairing
+          /usr/libexec/PlistBuddy -c "Delete :CFBundleURLTypes" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes array" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0 dict" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleURLName string com.revolutbudget.app" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes array" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string revolutbudget" "$PLIST"
+
+          plutil -lint "$PLIST"
+
+      - name: Build unsigned iOS Release archive with Xcode
         run: |
+          xcodebuild -version
           if [ -d "ios/App/App.xcworkspace" ]; then
-            echo "Building via CocoaPods workspace..."
-            xcodebuild \
+            echo "Archiving via CocoaPods workspace..."
+            xcodebuild archive \
               -workspace ios/App/App.xcworkspace \
               -scheme App \
               -sdk iphoneos \
               -configuration Release \
               -derivedDataPath "$PWD/derived_data" \
+              -archivePath "$PWD/derived_data/RevolutBudget.xcarchive" \
               CODE_SIGNING_ALLOWED=NO \
               CODE_SIGNING_REQUIRED=NO \
               CODE_SIGN_IDENTITY="" \
               DEVELOPMENT_TEAM="" \
-              build
+              PROVISIONING_PROFILE_SPECIFIER=""
           else
-            echo "Building via Swift Package Manager project..."
-            xcodebuild \
+            echo "Archiving via Swift Package Manager project..."
+            xcodebuild archive \
               -project ios/App/App.xcodeproj \
               -scheme App \
               -sdk iphoneos \
               -configuration Release \
               -derivedDataPath "$PWD/derived_data" \
+              -archivePath "$PWD/derived_data/RevolutBudget.xcarchive" \
               CODE_SIGNING_ALLOWED=NO \
               CODE_SIGNING_REQUIRED=NO \
               CODE_SIGN_IDENTITY="" \
               DEVELOPMENT_TEAM="" \
-              build
+              PROVISIONING_PROFILE_SPECIFIER=""
           fi
 
       - name: Package Payload into RevolutBudget.ipa
         run: |
-          APP_PATH=$(find "$PWD/derived_data/Build/Products" -maxdepth 3 -name "App.app" -type d | head -n 1)
-          if [ -z "$APP_PATH" ]; then
-            echo "ERROR: App.app not found after xcodebuild!"
+          APP_PATH="$PWD/derived_data/RevolutBudget.xcarchive/Products/Applications/App.app"
+          if [ ! -d "$APP_PATH" ]; then
+            APP_PATH=$(find "$PWD/derived_data" -name "App.app" -type d | head -n 1)
+          fi
+          if [ -z "$APP_PATH" ] || [ ! -d "$APP_PATH" ]; then
+            echo "ERROR: App.app not found after xcodebuild archive!"
             exit 1
           fi
-          echo "Found built app at: $APP_PATH"
+          echo "Found archived app at: $APP_PATH"
           rm -rf Payload RevolutBudget.ipa
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/
+          # Remove any stray extended attributes / .DS_Store files before zipping
+          find Payload -name ".DS_Store" -delete
+          xattr -cr Payload || true
           zip -qry RevolutBudget.ipa Payload
           ls -lh RevolutBudget.ipa
+
+      - name: Validate & verify RevolutBudget.ipa integrity
+        run: |
+          set -euo pipefail
+          echo "=== 1. Verify ZIP archive integrity ==="
+          unzip -tq RevolutBudget.ipa
+
+          rm -rf verify_ipa
+          unzip -q RevolutBudget.ipa -d verify_ipa
+          APP="verify_ipa/Payload/App.app"
+
+          echo "=== 2. Verify arm64 iPhoneOS device binaries ==="
+          for BIN in "$APP/App" "$APP/Frameworks/Capacitor.framework/Capacitor" "$APP/Frameworks/Cordova.framework/Cordova"; do
+            test -x "$BIN" || { echo "FAIL: Missing or non-executable binary: $BIN"; exit 1; }
+            ARCH=$(lipo -archs "$BIN")
+            echo "  $BIN -> arch=$ARCH"
+            echo "$ARCH" | grep -q "arm64" || { echo "FAIL: Not arm64: $BIN"; exit 1; }
+            otool -l "$BIN" | grep -q "platform 2" || otool -l "$BIN" | grep -q "platform IOS" || {
+              echo "FAIL: Binary is not built for iPhoneOS device (platform 2): $BIN"
+              exit 1
+            }
+          done
+
+          echo "=== 3. Verify Info.plist keys ==="
+          plutil -lint "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist" | grep -qx "com.revolutbudget.app"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleDisplayName" "$APP/Info.plist" | grep -qx "Revolut Budget"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$APP/Info.plist" | grep -qx "App"
+          /usr/libexec/PlistBuddy -c "Print :NSAppTransportSecurity:NSAllowsLocalNetworking" "$APP/Info.plist" | grep -qi "true"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleURLTypes:0:CFBundleURLSchemes:0" "$APP/Info.plist" | grep -qx "revolutbudget"
+
+          echo "=== 4. Verify capacitor.config.json (capacitor scheme + native CapacitorHttp) ==="
+          node -e '
+            const cfg = JSON.parse(require("fs").readFileSync("verify_ipa/Payload/App.app/capacitor.config.json", "utf8"));
+            if (cfg.server?.iosScheme !== "capacitor") throw new Error("Expected iosScheme=capacitor, got " + cfg.server?.iosScheme);
+            if (cfg.plugins?.CapacitorHttp?.enabled !== true) throw new Error("Expected CapacitorHttp.enabled=true");
+            console.log("  capacitor.config.json OK:", JSON.stringify(cfg.server), JSON.stringify(cfg.plugins));
+          '
+
+          echo "=== 5. Verify bundled web assets and relative paths ==="
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const pubDir = "verify_ipa/Payload/App.app/public";
+            const html = fs.readFileSync(path.join(pubDir, "index.html"), "utf8");
+            const refs = [...html.matchAll(/(?:src|href)="(\.\/[^"]+)"/g)].map(m => m[1]);
+            if (refs.length < 2) throw new Error("Expected relative ./ asset references in index.html, got: " + JSON.stringify(refs));
+            for (const ref of refs) {
+              const full = path.join(pubDir, ref.slice(2));
+              if (!fs.existsSync(full)) throw new Error("Missing bundled asset referenced by index.html: " + ref);
+              console.log("  Asset OK:", ref, "(" + fs.statSync(full).size + " bytes)");
+            }
+          '
+
+          echo "=== 6. Verify AppIcon & Assets.car ==="
+          test -s "$APP/Assets.car" || { echo "FAIL: Missing Assets.car"; exit 1; }
+          test -s "$APP/AppIcon60x60@2x.png" || { echo "FAIL: Missing AppIcon60x60@2x.png"; exit 1; }
+
+          rm -rf verify_ipa
+          echo "ALL IPA STRUCTURAL, BINARY, PLIST, AND ASSET VALIDATIONS PASSED!"
 
       - name: Upload RevolutBudget.ipa as Workflow Artifact
         uses: actions/upload-artifact@v4
@@ -129,10 +253,16 @@ jobs:
           tag_name: ipa-latest
           name: Revolut Budget iOS IPA (Latest)
           body: |
-            Automated unsigned iOS `.ipa` build of **Revolut Budget OS** (Build #${{ github.run_number }}).
+            Automated & verified unsigned iOS `.ipa` build of **Revolut Budget OS** (v1.0.0 · Build #${{ github.run_number }}).
+
+            ### Verified in CI
+            - `arm64` `iPhoneOS` device archive (`App`, `Capacitor.framework`, `Cordova.framework`)
+            - Valid `capacitor://` iOS scheme + native `CapacitorHttp` enabled for CORS-free Google Sheets sync
+            - Pure-black launch screen, dark status bar, `NSAllowsLocalNetworking`, and `revolutbudget://` deep-link pairing
+            - Relative `./assets/` bundle verified with zero missing assets
 
             ### How to install on iPhone
-            - **Sideloadly (Windows/Mac):** Download `RevolutBudget.ipa`, connect your iPhone via USB, drag into Sideloadly, and sign with your free Apple ID.
+            - **Sideloadly (Windows/Mac):** Download `RevolutBudget.ipa`, connect your iPhone via USB, drag into Sideloadly, and sign with your Apple ID. Enable **Settings → Privacy & Security → Developer Mode** on iOS 16+.
             - **AltStore / SideStore:** Download `RevolutBudget.ipa` directly on your iPhone and open in AltStore / SideStore.
             - **TrollStore:** Install directly with no signing needed.
           files: RevolutBudget.ipa

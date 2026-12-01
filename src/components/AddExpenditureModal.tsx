@@ -491,7 +491,7 @@ export const AddExpenditureModal: React.FC<AddExpenditureModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-black text-white">
-      <div className="mx-auto flex h-full w-full max-w-md flex-col justify-between overflow-y-auto px-4 pt-5 pb-6">
+      <div className="safe-top safe-bottom mx-auto flex h-full w-full max-w-md flex-col justify-between overflow-y-auto px-4">
         <div>
           {/* Top Bar */}
           <div className="flex items-center justify-between">

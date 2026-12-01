@@ -245,6 +245,28 @@ export function App() {
     setState(next);
   }
 
+  async function handleImportPairLink(rawLink: string) {
+    let parsed: URL;
+    try {
+      parsed = new URL(rawLink);
+    } catch {
+      throw new Error('Paste a valid revolutbudget://pair or https:// link');
+    }
+    const member = parsed.searchParams.get('member');
+    const webapp = parsed.searchParams.get('webapp');
+    if (!member && !webapp) {
+      throw new Error('Link does not contain partner or Google Sheet sync details');
+    }
+    if (member) {
+      handleSelectLocalMember(member);
+    }
+    if (webapp) {
+      const next = await connectSheetsWebApp(webapp);
+      setState(next);
+      showToast(`Paired & synced with Google Sheets${member ? ` as ${member}` : ''}`);
+    }
+  }
+
   if (loading) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center bg-black text-white">
@@ -555,6 +577,7 @@ export function App() {
           presence={presence}
           onClose={() => setShowPairModal(false)}
           onSelectLocalMember={handleSelectLocalMember}
+          onImportPairLink={handleImportPairLink}
         />
       )}
 
