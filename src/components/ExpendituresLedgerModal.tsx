@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { ArrowLeft, Search } from 'lucide-react';
 import type { AppState, Expenditure } from '../types';
 import { formatMoney, formatShortDate, renderCategoryIcon } from '../utils/format';
+import { formatSplitLabel } from '../utils/sheetEngine';
 
 interface ExpendituresLedgerModalProps {
   state: AppState;
@@ -164,7 +165,9 @@ export const ExpendituresLedgerModal: React.FC<ExpendituresLedgerModalProps> = (
                       <p className="tabular-nums text-sm font-semibold text-white">
                         -{formatMoney(exp.amount, symbol)}
                       </p>
-                      <p className="text-[10px] text-white/45">{exp.scope}</p>
+                      <p className="tabular-nums text-[10px] text-white/45">
+                        {formatSplitLabel(exp, state.members, symbol)}
+                      </p>
                     </div>
                   </button>
                 );

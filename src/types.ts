@@ -1,10 +1,13 @@
+export type SplitMode = 'equal' | 'amount' | 'percent' | 'shares' | 'full';
+
 export interface AppSettings {
   Currency: string;
   CurrencySymbol: string;
   MonthlyBudgetLimit: number;
   ActiveMonthStart: string;
   ActiveMonthEnd: string;
-  SplitRule: '50/50' | 'Proportional' | string;
+  SplitRule: '50/50' | 'Proportional' | 'Custom' | string;
+  DefaultSplitP1Pct?: number;
   HouseholdName: string;
   PairCode: string;
 }
@@ -20,6 +23,7 @@ export interface Member {
   personalSpend: number;
   sharedPaid: number;
   fairShare: number;
+  trueShare: number;
   netSettlement: number;
   initials: string;
   accentColor: string;
@@ -54,6 +58,9 @@ export interface Expenditure {
   amount: number;
   paidBy: string;
   scope: 'Shared' | 'Personal' | string;
+  splitMode?: SplitMode;
+  splits?: Record<string, number>; // Exact $ share per member name
+  splitValues?: Record<string, number>; // Optional % or share counts for editing
   note: string;
 }
 

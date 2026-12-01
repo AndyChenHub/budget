@@ -76,8 +76,15 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
   );
   const [currencyCode, setCurrencyCode] = useState(state.settings.Currency || 'USD');
   const [currencySymbol, setCurrencySymbol] = useState(state.settings.CurrencySymbol || '$');
-  const [splitRule, setSplitRule] = useState<'50/50' | 'Proportional'>(
-    state.settings.SplitRule === 'Proportional' ? 'Proportional' : '50/50'
+  const [splitRule, setSplitRule] = useState<'50/50' | 'Proportional' | 'Custom'>(
+    state.settings.SplitRule === 'Proportional'
+      ? 'Proportional'
+      : state.settings.SplitRule === 'Custom'
+      ? 'Custom'
+      : '50/50'
+  );
+  const [customSplitPct, setCustomSplitPct] = useState<number>(
+    Number(state.settings.DefaultSplitP1Pct ?? 60)
   );
 
   // Step 2: Monthly Budget Limit
@@ -161,6 +168,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
         Currency: currencyCode,
         CurrencySymbol: currencySymbol,
         SplitRule: splitRule,
+        DefaultSplitP1Pct: customSplitPct,
         HouseholdName: `${clean1} & ${clean2}`,
       });
       setStep(2);
@@ -238,6 +246,8 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
   const p1SharePct =
     splitRule === 'Proportional' && totalInc > 0
       ? (Number(p1Income) || 0) / totalInc
+      : splitRule === 'Custom'
+      ? customSplitPct / 100
       : 0.5;
   const p2SharePct = 1 - p1SharePct;
 
@@ -388,9 +398,17 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
                 </div>
 
                 <div>
-                  <p className="text-[11px] font-semibold text-white/60">Shared expense split</p>
-                  <div className="mt-1.5 grid grid-cols-2 gap-2">
-                    {(['50/50', 'Proportional'] as const).map((r) => (
+                  <p className="text-[11px] font-semibold text-white/60">
+                    Default split for new expenses
+                  </p>
+                  <div className="mt-1.5 grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        ['50/50', '50 / 50'],
+                        ['Proportional', 'By income'],
+                        ['Custom', 'Custom %'],
+                      ] as const
+                    ).map(([r, label]) => (
                       <button
                         key={r}
                         type="button"
@@ -401,11 +419,36 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
                             : 'bg-black/40 text-white/75 hover:bg-black/60'
                         }`}
                       >
-                        {r === 'Proportional' ? 'Proportional (income)' : '50 / 50 Equal'}
+                        {label}
                       </button>
                     ))}
                   </div>
+                  <p className="mt-1.5 text-[11px] text-white/50">
+                    You can also split any individual expense however you like ({currencySymbol}, %, shares, or 100%).
+                  </p>
                 </div>
+
+                {splitRule === 'Custom' && (
+                  <div className="rounded-xl bg-black/40 p-3">
+                    <div className="flex items-center justify-between text-xs font-bold">
+                      <span className="text-sky-300">
+                        {p1Name || 'Person 1'} · {customSplitPct}%
+                      </span>
+                      <span className="text-purple-300">
+                        {p2Name || 'Person 2'} · {100 - customSplitPct}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min="0"
+                      max="100"
+                      step="5"
+                      value={customSplitPct}
+                      onChange={(e) => setCustomSplitPct(Number(e.target.value))}
+                      className="mt-2 h-1.5 w-full cursor-pointer appearance-none rounded-full bg-white/15 accent-white"
+                    />
+                  </div>
+                )}
 
                 {splitRule === 'Proportional' && (
                   <div className="grid grid-cols-2 gap-3 pt-1">
@@ -493,7 +536,13 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
               <div className="rounded-[22px] bg-[#141418] p-4 ring-1 ring-white/6">
                 <div className="flex items-center gap-2 text-xs font-semibold text-white/65">
                   <Users size={14} className="text-sky-400" />
-                  <span>Target monthly split ({splitRule})</span>
+                  <span>
+                    Target monthly split (
+                    {splitRule === 'Custom'
+                      ? `${customSplitPct}/${100 - customSplitPct}%`
+                      : splitRule}
+                    )
+                  </span>
                 </div>
                 <div className="mt-3 grid grid-cols-2 gap-3">
                   <div className="rounded-2xl bg-black/45 p-3">

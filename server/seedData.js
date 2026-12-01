@@ -116,6 +116,64 @@ export function resolveCategoryLink(categories, input) {
   return { fullPath: raw, mainCategory: raw, subcategory: '' };
 }
 
+function round2(n) {
+  return Math.round((Number(n) || 0) * 100) / 100;
+}
+
+export function normalizeExpenditureSplit(exp, members) {
+  const amount = round2(Math.abs(Number(exp.amount || 0)));
+  const p1 = members[0]?.name || 'Alex';
+  const p2 = members[1]?.name || 'Sam';
+
+  const rawSplits = exp.splits && typeof exp.splits === 'object' ? exp.splits : null;
+  let s1 =
+    rawSplits && typeof rawSplits[p1] === 'number' && !Number.isNaN(rawSplits[p1])
+      ? Number(rawSplits[p1])
+      : null;
+  let s2 =
+    rawSplits && typeof rawSplits[p2] === 'number' && !Number.isNaN(rawSplits[p2])
+      ? Number(rawSplits[p2])
+      : null;
+
+  let splitMode = exp.splitMode || (exp.scope === 'Personal' ? 'full' : 'equal');
+
+  if (s1 !== null && s2 !== null) {
+    const sum = s1 + s2;
+    if (sum > 0 && Math.abs(sum - amount) > 0.02) {
+      s1 = round2((s1 / sum) * amount);
+      s2 = round2(amount - s1);
+    } else {
+      s1 = round2(Math.max(0, Math.min(amount, s1)));
+      s2 = round2(Math.max(0, amount - s1));
+    }
+  } else if (exp.scope === 'Personal') {
+    splitMode = 'full';
+    if (exp.paidBy === p2) {
+      s1 = 0;
+      s2 = amount;
+    } else {
+      s1 = amount;
+      s2 = 0;
+    }
+  } else {
+    splitMode = 'equal';
+    s1 = round2(amount / 2);
+    s2 = round2(amount - s1);
+  }
+
+  const isPersonal = (exp.paidBy === p1 && s2 <= 0.005) || (exp.paidBy === p2 && s1 <= 0.005);
+  const scope = isPersonal ? 'Personal' : 'Shared';
+
+  return {
+    ...exp,
+    amount,
+    scope,
+    splitMode,
+    splits: { [p1]: s1, [p2]: s2 },
+    splitValues: exp.splitValues,
+  };
+}
+
 /**
  * Computes exact formula parity with the simplified 6-tab Revolut Budget Google Sheet.
  */
@@ -126,27 +184,35 @@ export function computeSheetState(rawStore) {
   const end = settings.ActiveMonthEnd;
   const symbol = settings.CurrencySymbol || '$';
 
-  const expenditures = [...(rawStore.expenditures || [])].sort((a, b) => {
-    const cmp = String(b.date).localeCompare(String(a.date));
-    return cmp !== 0 ? cmp : String(b.id).localeCompare(String(a.id));
-  });
+  const rawMembers = rawStore.members || [];
+  const expenditures = [...(rawStore.expenditures || [])]
+    .map((e) => normalizeExpenditureSplit(e, rawMembers))
+    .sort((a, b) => {
+      const cmp = String(b.date).localeCompare(String(a.date));
+      return cmp !== 0 ? cmp : String(b.id).localeCompare(String(a.id));
+    });
 
   const periodExps = expenditures.filter((e) => e.date >= start && e.date <= end);
 
-  // 1. Members & Fair-Share Settlement
-  const rawMembers = rawStore.members || [];
+  // 1. Members & Beem-Style Per-Expense Fair-Share Settlement
   const totalMemberIncome = rawMembers.reduce((s, m) => s + Number(m.monthlyIncome || 0), 0);
   const totalShared = periodExps
-    .filter((e) => e.scope === 'Shared')
+    .filter((e) => e.scope !== 'Personal')
     .reduce((s, e) => s + Number(e.amount || 0), 0);
   const totalPersonal = periodExps
     .filter((e) => e.scope === 'Personal')
     .reduce((s, e) => s + Number(e.amount || 0), 0);
 
-  const members = rawMembers.map((m) => {
+  const customP1Pct = Math.max(0, Math.min(100, Number(settings.DefaultSplitP1Pct ?? 50))) / 100;
+
+  const members = rawMembers.map((m, idx) => {
     const splitWeight =
       settings.SplitRule === 'Proportional' && totalMemberIncome > 0
         ? Number(m.monthlyIncome || 0) / totalMemberIncome
+        : settings.SplitRule === 'Custom'
+        ? idx === 0
+          ? customP1Pct
+          : 1 - customP1Pct
         : rawMembers.length > 0
         ? 1 / rawMembers.length
         : 0.5;
@@ -157,19 +223,23 @@ export function computeSheetState(rawStore) {
       .filter((e) => e.paidBy === m.name && e.scope === 'Personal')
       .reduce((s, e) => s + Number(e.amount || 0), 0);
     const sharedPaid = periodExps
-      .filter((e) => e.paidBy === m.name && e.scope === 'Shared')
+      .filter((e) => e.paidBy === m.name && e.scope !== 'Personal')
       .reduce((s, e) => s + Number(e.amount || 0), 0);
-    const fairShare = totalShared * splitWeight;
+    const fairShare = periodExps
+      .filter((e) => e.scope !== 'Personal')
+      .reduce((s, e) => s + Number(e.splits?.[m.name] || 0), 0);
+    const trueShare = periodExps.reduce((s, e) => s + Number(e.splits?.[m.name] || 0), 0);
     const netSettlement = sharedPaid - fairShare;
 
     return {
       ...m,
       splitWeight: Number(splitWeight.toFixed(4)),
-      totalPaid: Number(totalPaid.toFixed(2)),
-      personalSpend: Number(personalSpend.toFixed(2)),
-      sharedPaid: Number(sharedPaid.toFixed(2)),
-      fairShare: Number(fairShare.toFixed(2)),
-      netSettlement: Number(netSettlement.toFixed(2)),
+      totalPaid: round2(totalPaid),
+      personalSpend: round2(personalSpend),
+      sharedPaid: round2(sharedPaid),
+      fairShare: round2(fairShare),
+      trueShare: round2(trueShare),
+      netSettlement: round2(netSettlement),
     };
   });
 

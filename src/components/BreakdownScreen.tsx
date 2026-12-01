@@ -17,7 +17,8 @@ interface BreakdownScreenProps {
   state: AppState;
   initialTab?: BreakdownSubTab;
   onOpenLimit: (targetId: string, title: string, currentLimit: number, spent: number) => void;
-  onChangeSplitRule: (rule: '50/50' | 'Proportional') => Promise<void>;
+  onChangeSplitRule: (rule: '50/50' | 'Proportional' | 'Custom') => Promise<void>;
+  onUpdateSettings: (updates: Record<string, string | number>) => Promise<void>;
   onUpdateMember: (
     id: string,
     payload: { name?: string; monthlyIncome?: number; personalAllowance?: number }
@@ -37,6 +38,7 @@ export const BreakdownScreen: React.FC<BreakdownScreenProps> = ({
   initialTab = 'categories',
   onOpenLimit,
   onChangeSplitRule,
+  onUpdateSettings,
   onUpdateMember,
   onGoCategories,
 }) => {
@@ -47,7 +49,14 @@ export const BreakdownScreen: React.FC<BreakdownScreenProps> = ({
   const [editName, setEditName] = useState('');
   const [editIncome, setEditIncome] = useState('');
   const [editAllowance, setEditAllowance] = useState('');
+  const [customPctDraft, setCustomPctDraft] = useState<number>(
+    Number(state.settings.DefaultSplitP1Pct ?? 60)
+  );
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setCustomPctDraft(Number(state.settings.DefaultSplitP1Pct ?? 60));
+  }, [state.settings.DefaultSplitP1Pct]);
 
   useEffect(() => {
     setSubTab(initialTab);
@@ -375,40 +384,92 @@ export const BreakdownScreen: React.FC<BreakdownScreenProps> = ({
         </div>
       )}
 
-      {/* TAB 3: PER-PERSON EXPENDITURE & FAIR-SHARE SETTLEMENT */}
+      {/* TAB 3: PER-PERSON EXPENDITURE & BEEM PER-EXPENSE SETTLEMENT */}
       {subTab === 'people' && (
         <div className="mt-5 space-y-4">
           <div className="rounded-[22px] bg-gradient-to-br from-[#192865] to-[#131524] p-4 ring-1 ring-white/10">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Users size={15} className="text-sky-400" />
-                <span className="text-xs font-semibold text-white/75">Shared split</span>
-              </div>
-              <div className="flex rounded-full bg-black/40 p-0.5 text-[11px] font-semibold">
-                {(['50/50', 'Proportional'] as const).map((rule) => (
-                  <button
-                    key={rule}
-                    onClick={() => onChangeSplitRule(rule)}
-                    className={`rounded-full px-2.5 py-1 transition ${
-                      state.settings.SplitRule === rule
-                        ? 'bg-white text-black'
-                        : 'text-white/60 hover:text-white'
-                    }`}
-                  >
-                    {rule}
-                  </button>
-                ))}
-              </div>
+            <div className="flex items-center gap-2">
+              <Users size={15} className="text-sky-400" />
+              <span className="text-xs font-semibold text-white/75">Split balance</span>
             </div>
 
-            <p className="mt-3 text-xl font-bold text-white">{state.summary.settlementText}</p>
+            <p className="mt-2.5 text-xl font-bold text-white">{state.summary.settlementText}</p>
             <p className="mt-1 text-xs text-white/60">
-              Shared total: {formatMoney(state.summary.sharedSpend, symbol)}
+              Calculated from each expense&apos;s custom split · Shared total:{' '}
+              {formatMoney(state.summary.sharedSpend, symbol)}
             </p>
+
+            {/* Default Split for New Expenses */}
+            <div className="mt-3.5 border-t border-white/10 pt-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-white/55">Default for new</span>
+                <div className="flex rounded-full bg-black/40 p-0.5 text-[11px] font-semibold">
+                  {(
+                    [
+                      ['50/50', '50/50'],
+                      ['Proportional', 'Income'],
+                      ['Custom', 'Custom'],
+                    ] as const
+                  ).map(([rule, label]) => (
+                    <button
+                      key={rule}
+                      onClick={() => {
+                        if (rule === 'Custom') {
+                          onUpdateSettings({ SplitRule: 'Custom', DefaultSplitP1Pct: customPctDraft });
+                        } else {
+                          onChangeSplitRule(rule);
+                        }
+                      }}
+                      className={`rounded-full px-2.5 py-1 transition ${
+                        state.settings.SplitRule === rule
+                          ? 'bg-white text-black'
+                          : 'text-white/60 hover:text-white'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {state.settings.SplitRule === 'Custom' && p1 && p2 && (
+                <div className="mt-2.5 rounded-xl bg-black/35 p-2.5">
+                  <div className="flex items-center justify-between text-[11px] font-semibold">
+                    <span className="text-sky-300">
+                      {p1.name} {customPctDraft}%
+                    </span>
+                    <span className="text-purple-300">
+                      {p2.name} {100 - customPctDraft}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min="0"
+                    max="100"
+                    step="5"
+                    value={customPctDraft}
+                    onChange={(e) => setCustomPctDraft(Number(e.target.value))}
+                    onMouseUp={() =>
+                      onUpdateSettings({ SplitRule: 'Custom', DefaultSplitP1Pct: customPctDraft })
+                    }
+                    onTouchEnd={() =>
+                      onUpdateSettings({ SplitRule: 'Custom', DefaultSplitP1Pct: customPctDraft })
+                    }
+                    className="mt-2 h-1.5 w-full cursor-pointer appearance-none rounded-full bg-white/15 accent-white"
+                  />
+                </div>
+              )}
+            </div>
           </div>
 
           {state.members.map((m) => {
-            const trueCost = m.personalSpend + m.fairShare;
+            const trueCost = m.trueShare ?? m.personalSpend + m.fairShare;
+            const netLabel =
+              m.netSettlement > 0.01
+                ? `+${formatCompactMoney(m.netSettlement, symbol)}`
+                : m.netSettlement < -0.01
+                ? `-${formatCompactMoney(Math.abs(m.netSettlement), symbol)}`
+                : 'Settled';
             return (
               <div key={m.id} className="rounded-[22px] bg-[#141418] p-4">
                 <div className="flex items-center justify-between">
@@ -422,7 +483,7 @@ export const BreakdownScreen: React.FC<BreakdownScreenProps> = ({
                     <div>
                       <p className="text-base font-bold text-white">{m.name}</p>
                       <p className="text-xs text-white/50">
-                        {Math.round(m.splitWeight * 100)}% split share
+                        Default {Math.round(m.splitWeight * 100)}% · Custom splits active
                       </p>
                     </div>
                   </div>
@@ -442,8 +503,8 @@ export const BreakdownScreen: React.FC<BreakdownScreenProps> = ({
 
                 <div className="mt-3.5 grid grid-cols-3 gap-2">
                   <MiniStat label="Paid" value={formatCompactMoney(m.totalPaid, symbol)} />
-                  <MiniStat label="Shared" value={formatCompactMoney(m.sharedPaid, symbol)} />
-                  <MiniStat label="True Cost" value={formatCompactMoney(trueCost, symbol)} />
+                  <MiniStat label="Your Share" value={formatCompactMoney(trueCost, symbol)} />
+                  <MiniStat label="Balance" value={netLabel} />
                 </div>
               </div>
             );

@@ -1,7 +1,8 @@
-import type { AppState, NetworkInfo, PresenceClient } from './types';
+import type { AppState, NetworkInfo, PresenceClient, SplitMode } from './types';
 import {
   computeClientState,
   createDefaultRawStore,
+  normalizeExpenditureSplit,
   resolveCategoryLink,
   type RawStore,
 } from './utils/sheetEngine';
@@ -218,6 +219,9 @@ export async function createExpenditure(payload: {
   date: string;
   paidBy: string;
   scope: 'Shared' | 'Personal';
+  splitMode?: SplitMode;
+  splits?: Record<string, number>;
+  splitValues?: Record<string, number>;
   note?: string;
 }): Promise<AppState> {
   if (!standaloneMode) {
@@ -244,20 +248,34 @@ export async function createExpenditure(payload: {
       }
     : resolveCategoryLink(current.categories, payload.categoryLink || '');
 
-  const item = {
-    id,
-    date: payload.date,
-    title: payload.title.trim() || resolved.subcategory || resolved.mainCategory,
-    fullPath: resolved.fullPath,
-    mainCategory: resolved.mainCategory,
-    subcategory: resolved.subcategory,
-    amount: Math.abs(payload.amount),
-    paidBy: payload.paidBy,
-    scope: payload.scope,
-    note: payload.note || '',
+  const item = normalizeExpenditureSplit(
+    {
+      id,
+      date: payload.date,
+      title: payload.title.trim() || resolved.subcategory || resolved.mainCategory,
+      fullPath: resolved.fullPath,
+      mainCategory: resolved.mainCategory,
+      subcategory: resolved.subcategory,
+      amount: Math.abs(payload.amount),
+      paidBy: payload.paidBy,
+      scope: payload.scope,
+      splitMode: payload.splitMode,
+      splits: payload.splits,
+      splitValues: payload.splitValues,
+      note: payload.note || '',
+    },
+    current.members
+  );
+
+  const p1Name = current.members[0]?.name || 'Alex';
+  const p2Name = current.members[1]?.name || 'Sam';
+  const remotePayload = {
+    ...item,
+    person1Share: item.splits?.[p1Name] ?? 0,
+    person2Share: item.splits?.[p2Name] ?? 0,
   };
 
-  return standaloneMutate('addExpenditure', item, (store) => {
+  return standaloneMutate('addExpenditure', remotePayload, (store) => {
     store.expenditures.unshift(item);
   });
 }
@@ -272,6 +290,9 @@ export async function updateExpenditure(
     date?: string;
     paidBy?: string;
     scope?: 'Shared' | 'Personal';
+    splitMode?: SplitMode;
+    splits?: Record<string, number>;
+    splitValues?: Record<string, number>;
     note?: string;
   }
 ): Promise<AppState> {
@@ -287,19 +308,37 @@ export async function updateExpenditure(
     }
   }
 
-  return standaloneMutate('updateExpenditure', { id, ...payload }, (store) => {
+  const current = loadStandaloneStore();
+  const prev = current.expenditures.find((e) => e.id === id);
+  const mainCategory = payload.mainCategory ?? prev?.mainCategory ?? 'Expenditure';
+  const subcategory = payload.subcategory ?? prev?.subcategory ?? '';
+  const merged = prev
+    ? normalizeExpenditureSplit(
+        {
+          ...prev,
+          ...payload,
+          mainCategory,
+          subcategory,
+          fullPath: subcategory ? `${mainCategory}.${subcategory}` : mainCategory,
+        },
+        current.members
+      )
+    : null;
+
+  const p1Name = current.members[0]?.name || 'Alex';
+  const p2Name = current.members[1]?.name || 'Sam';
+  const remotePayload = merged
+    ? {
+        ...merged,
+        person1Share: merged.splits?.[p1Name] ?? 0,
+        person2Share: merged.splits?.[p2Name] ?? 0,
+      }
+    : { id, ...payload };
+
+  return standaloneMutate('updateExpenditure', remotePayload, (store) => {
     const idx = store.expenditures.findIndex((e) => e.id === id);
-    if (idx === -1) return;
-    const prev = store.expenditures[idx];
-    const mainCategory = payload.mainCategory ?? prev.mainCategory;
-    const subcategory = payload.subcategory ?? prev.subcategory;
-    store.expenditures[idx] = {
-      ...prev,
-      ...payload,
-      mainCategory,
-      subcategory,
-      fullPath: subcategory ? `${mainCategory}.${subcategory}` : mainCategory,
-    };
+    if (idx === -1 || !merged) return;
+    store.expenditures[idx] = merged;
   });
 }
 
@@ -491,6 +530,14 @@ export async function updateMemberProfile(
       m.initials = nextName.slice(0, 2).toUpperCase();
       store.expenditures.forEach((e) => {
         if (e.paidBy === oldName) e.paidBy = nextName;
+        if (e.splits && oldName in e.splits) {
+          e.splits[nextName] = e.splits[oldName];
+          delete e.splits[oldName];
+        }
+        if (e.splitValues && oldName in e.splitValues) {
+          e.splitValues[nextName] = e.splitValues[oldName];
+          delete e.splitValues[oldName];
+        }
       });
       store.settings.HouseholdName = store.members.map((x) => x.name).join(' & ');
     }

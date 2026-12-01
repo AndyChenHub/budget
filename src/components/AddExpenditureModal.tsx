@@ -3,13 +3,12 @@ import {
   ArrowLeft,
   ArrowRight,
   Check,
+  Minus,
   Plus,
   Search,
   Trash2,
-  User,
-  Users,
 } from 'lucide-react';
-import type { AppState, Expenditure } from '../types';
+import type { AppState, Expenditure, SplitMode } from '../types';
 import {
   CATEGORY_COLOR_SWATCHES,
   formatCompactMoney,
@@ -32,6 +31,9 @@ interface AddExpenditureModalProps {
     date: string;
     paidBy: string;
     scope: 'Shared' | 'Personal';
+    splitMode: SplitMode;
+    splits: Record<string, number>;
+    splitValues?: Record<string, number>;
     note: string;
   }) => Promise<void>;
   onDelete?: (id: string) => Promise<void>;
@@ -45,6 +47,10 @@ interface AddExpenditureModalProps {
   }) => Promise<void>;
 }
 
+function round2(n: number): number {
+  return Math.round((Number(n) || 0) * 100) / 100;
+}
+
 export const AddExpenditureModal: React.FC<AddExpenditureModalProps> = ({
   state,
   editing,
@@ -55,6 +61,17 @@ export const AddExpenditureModal: React.FC<AddExpenditureModalProps> = ({
   onDelete,
   onQuickCreateSubcategory,
 }) => {
+  const p1 = state.members[0];
+  const p2 = state.members[1];
+  const p1Name = p1?.name || 'Alex';
+  const p2Name = p2?.name || 'Sam';
+  const p1Color = p1?.accentColor || '#38BDF8';
+  const p2Color = p2?.accentColor || '#C084FC';
+
+  const incomeTotal = (p1?.monthlyIncome || 0) + (p2?.monthlyIncome || 0);
+  const incomeP1Pct =
+    incomeTotal > 0 ? Math.round(((p1?.monthlyIncome || 0) / incomeTotal) * 100) : 50;
+
   const mainCategories = useMemo(
     () => state.categories.filter((c) => c.kind === 'Main'),
     [state.categories]
@@ -64,7 +81,6 @@ export const AddExpenditureModal: React.FC<AddExpenditureModalProps> = ({
     [state.categories]
   );
 
-  // Resolve initial main + sub selection
   const initialCat = useMemo(() => {
     if (editing) {
       return { main: editing.mainCategory, sub: editing.subcategory };
@@ -78,6 +94,80 @@ export const AddExpenditureModal: React.FC<AddExpenditureModalProps> = ({
     return { main: mainCategories[0]?.mainCategory || 'Expenditure', sub: '' };
   }, [editing, initialFullPath, state.categories, subCategories, mainCategories]);
 
+  // Initial split state from editing expense OR household default split rule
+  const initialSplitState = useMemo(() => {
+    const initPaidBy = editing?.paidBy || defaultPaidBy || p1Name;
+    if (editing) {
+      const mode: SplitMode =
+        editing.splitMode || (editing.scope === 'Personal' ? 'full' : 'equal');
+      const s1 = editing.splits?.[p1Name] ?? (editing.scope === 'Personal' && editing.paidBy === p1Name ? editing.amount : round2(editing.amount / 2));
+      const s2 = editing.splits?.[p2Name] ?? round2(Math.max(0, editing.amount - s1));
+      const pct1 =
+        editing.splitMode === 'percent' && editing.splitValues?.[p1Name] !== undefined
+          ? Math.round(editing.splitValues[p1Name])
+          : editing.amount > 0
+          ? Math.round((s1 / editing.amount) * 100)
+          : 50;
+      const sh1 =
+        editing.splitMode === 'shares' && editing.splitValues?.[p1Name] !== undefined
+          ? Math.max(0, Math.round(editing.splitValues[p1Name]))
+          : 1;
+      const sh2 =
+        editing.splitMode === 'shares' && editing.splitValues?.[p2Name] !== undefined
+          ? Math.max(0, Math.round(editing.splitValues[p2Name]))
+          : 1;
+      const fullWho = s2 <= 0.005 ? p1Name : s1 <= 0.005 ? p2Name : initPaidBy;
+
+      return {
+        mode,
+        exact1: s1.toFixed(2),
+        exact2: s2.toFixed(2),
+        pct1,
+        sh1,
+        sh2,
+        fullWho,
+      };
+    }
+
+    if (state.settings.SplitRule === 'Proportional') {
+      return {
+        mode: 'percent' as SplitMode,
+        exact1: '',
+        exact2: '',
+        pct1: incomeP1Pct,
+        sh1: 1,
+        sh2: 1,
+        fullWho: initPaidBy,
+      };
+    }
+
+    if (state.settings.SplitRule === 'Custom') {
+      const customPct = Math.max(
+        0,
+        Math.min(100, Math.round(Number(state.settings.DefaultSplitP1Pct ?? 50)))
+      );
+      return {
+        mode: 'percent' as SplitMode,
+        exact1: '',
+        exact2: '',
+        pct1: customPct,
+        sh1: 1,
+        sh2: 1,
+        fullWho: initPaidBy,
+      };
+    }
+
+    return {
+      mode: 'equal' as SplitMode,
+      exact1: '',
+      exact2: '',
+      pct1: 50,
+      sh1: 1,
+      sh2: 1,
+      fullWho: initPaidBy,
+    };
+  }, [editing, defaultPaidBy, p1Name, p2Name, state.settings.SplitRule, state.settings.DefaultSplitP1Pct, incomeP1Pct]);
+
   const [amount, setAmount] = useState(editing ? String(editing.amount) : '');
   const [title, setTitle] = useState(editing ? editing.title : '');
   const [mainCategory, setMainCategory] = useState(initialCat.main);
@@ -88,10 +178,17 @@ export const AddExpenditureModal: React.FC<AddExpenditureModalProps> = ({
       mainCategories[0]?.mainCategory ||
       'Expenditure'
   );
-  const [paidBy, setPaidBy] = useState(editing?.paidBy || defaultPaidBy || state.members[0]?.name || 'Alex');
-  const [scope, setScope] = useState<'Shared' | 'Personal'>(
-    editing?.scope === 'Personal' ? 'Personal' : 'Shared'
-  );
+  const [paidBy, setPaidBy] = useState(editing?.paidBy || defaultPaidBy || p1Name);
+
+  // Beem-style per-expense split state
+  const [splitMode, setSplitMode] = useState<SplitMode>(initialSplitState.mode);
+  const [exact1, setExact1] = useState(initialSplitState.exact1);
+  const [exact2, setExact2] = useState(initialSplitState.exact2);
+  const [pct1, setPct1] = useState<number>(initialSplitState.pct1);
+  const [shares1, setShares1] = useState<number>(initialSplitState.sh1);
+  const [shares2, setShares2] = useState<number>(initialSplitState.sh2);
+  const [fullAssignee, setFullAssignee] = useState<string>(initialSplitState.fullWho);
+
   const [date, setDate] = useState(
     editing?.date ||
       (state.settings.ActiveMonthStart?.slice(0, 7) === new Date().toISOString().slice(0, 7)
@@ -104,8 +201,118 @@ export const AddExpenditureModal: React.FC<AddExpenditureModalProps> = ({
   const [error, setError] = useState('');
 
   const symbol = state.settings.CurrencySymbol || '$';
-  const numAmount = Number(amount) || 0;
+  const numAmount = round2(Math.max(0, Number(amount) || 0));
   const fullPath = subcategory ? `${mainCategory}.${subcategory}` : mainCategory;
+
+  // Live computed dollar split for both members across all 5 Beem modes
+  const computedSplit = useMemo(() => {
+    if (splitMode === 'equal') {
+      const s1 = round2(numAmount / 2);
+      const s2 = round2(numAmount - s1);
+      return { s1, s2, balanced: true, diff: 0, ratio1: 50 };
+    }
+
+    if (splitMode === 'percent') {
+      const clamped = Math.max(0, Math.min(100, pct1));
+      const s1 = round2((numAmount * clamped) / 100);
+      const s2 = round2(numAmount - s1);
+      return { s1, s2, balanced: true, diff: 0, ratio1: clamped };
+    }
+
+    if (splitMode === 'shares') {
+      const totalSh = shares1 + shares2;
+      if (totalSh <= 0) {
+        return { s1: 0, s2: 0, balanced: false, diff: numAmount, ratio1: 50 };
+      }
+      const s1 = round2((numAmount * shares1) / totalSh);
+      const s2 = round2(numAmount - s1);
+      return { s1, s2, balanced: true, diff: 0, ratio1: Math.round((shares1 / totalSh) * 100) };
+    }
+
+    if (splitMode === 'full') {
+      const isP1 = fullAssignee === p1Name;
+      return {
+        s1: isP1 ? numAmount : 0,
+        s2: isP1 ? 0 : numAmount,
+        balanced: true,
+        diff: 0,
+        ratio1: isP1 ? 100 : 0,
+      };
+    }
+
+    // Exact '$' mode
+    const s1 = round2(Math.max(0, Number(exact1) || 0));
+    const s2 = round2(Math.max(0, Number(exact2) || 0));
+    const diff = round2(numAmount - (s1 + s2));
+    const balanced = numAmount > 0 && Math.abs(diff) <= 0.01;
+    const ratio1 =
+      s1 + s2 > 0 ? Math.max(0, Math.min(100, Math.round((s1 / (s1 + s2)) * 100))) : 50;
+    return { s1, s2, balanced, diff, ratio1 };
+  }, [splitMode, numAmount, pct1, shares1, shares2, fullAssignee, p1Name, exact1, exact2]);
+
+  function handleSelectSplitMode(nextMode: SplitMode) {
+    if (nextMode === 'amount') {
+      // Seed exact '$' inputs cleanly from current computed split!
+      const s1 = numAmount > 0 ? computedSplit.s1 : 0;
+      const s2 = numAmount > 0 ? computedSplit.s2 : 0;
+      setExact1(numAmount > 0 ? s1.toFixed(2) : '');
+      setExact2(numAmount > 0 ? s2.toFixed(2) : '');
+    } else if (nextMode === 'percent' && splitMode !== 'percent') {
+      setPct1(computedSplit.ratio1);
+    } else if (nextMode === 'full' && splitMode !== 'full') {
+      setFullAssignee(paidBy);
+    }
+    setSplitMode(nextMode);
+    setError('');
+  }
+
+  function handleAmountChange(rawVal: string) {
+    setAmount(rawVal);
+    if (splitMode === 'amount') {
+      const nextNum = round2(Math.max(0, Number(rawVal) || 0));
+      if (nextNum <= 0) {
+        setExact1('');
+        setExact2('');
+      } else {
+        const cur1 = Number(exact1);
+        const cur2 = Number(exact2);
+        const curSum = (Number.isNaN(cur1) ? 0 : cur1) + (Number.isNaN(cur2) ? 0 : cur2);
+        if (curSum <= 0) {
+          const half = round2(nextNum / 2);
+          setExact1(half.toFixed(2));
+          setExact2(round2(nextNum - half).toFixed(2));
+        } else if (Math.abs(curSum - numAmount) <= 0.02 && numAmount > 0) {
+          // Keep existing ratio automatically while typing top total!
+          const next1 = round2((cur1 / curSum) * nextNum);
+          setExact1(next1.toFixed(2));
+          setExact2(round2(nextNum - next1).toFixed(2));
+        }
+      }
+    }
+  }
+
+  function handleExact1Change(val: string) {
+    setExact1(val);
+    const n = Number(val);
+    if (!Number.isNaN(n) && n >= 0 && numAmount > 0 && n <= numAmount) {
+      setExact2(round2(numAmount - n).toFixed(2));
+    }
+  }
+
+  function handleExact2Change(val: string) {
+    setExact2(val);
+    const n = Number(val);
+    if (!Number.isNaN(n) && n >= 0 && numAmount > 0 && n <= numAmount) {
+      setExact1(round2(numAmount - n).toFixed(2));
+    }
+  }
+
+  function handleAutoBalanceExact() {
+    const n1 = Math.max(0, Math.min(numAmount, Number(exact1) || 0));
+    setExact1(round2(n1).toFixed(2));
+    setExact2(round2(numAmount - n1).toFixed(2));
+    setError('');
+  }
 
   const selectedCatObj =
     state.categories.find((c) => c.fullPath === fullPath) ||
@@ -115,7 +322,6 @@ export const AddExpenditureModal: React.FC<AddExpenditureModalProps> = ({
     (c) => c.kind === 'Main' && c.mainCategory === mainCategory
   );
 
-  // Smart instant filter: search by subcategory name (e.g. "travel"), dot path ("expenditure.travel"), or main category!
   const filteredSubcategories = useMemo(() => {
     const q = catQuery.trim().toLowerCase();
     if (!q) return subCategories;
@@ -177,6 +383,27 @@ export const AddExpenditureModal: React.FC<AddExpenditureModalProps> = ({
       setError('Enter an amount greater than 0');
       return;
     }
+    if (!computedSplit.balanced) {
+      setError(
+        splitMode === 'shares'
+          ? 'Give at least one person 1 or more shares'
+          : `Split amounts must add up to ${formatMoney(numAmount, symbol)}`
+      );
+      return;
+    }
+
+    const s1 = computedSplit.s1;
+    const s2 = round2(numAmount - s1);
+    const isPersonal =
+      (paidBy === p1Name && s2 <= 0.005) || (paidBy === p2Name && s1 <= 0.005);
+
+    const splitValues =
+      splitMode === 'percent'
+        ? { [p1Name]: pct1, [p2Name]: 100 - pct1 }
+        : splitMode === 'shares'
+        ? { [p1Name]: shares1, [p2Name]: shares2 }
+        : undefined;
+
     setSubmitting(true);
     try {
       await onSave({
@@ -187,7 +414,10 @@ export const AddExpenditureModal: React.FC<AddExpenditureModalProps> = ({
         amount: numAmount,
         date,
         paidBy,
-        scope,
+        scope: isPersonal ? 'Personal' : 'Shared',
+        splitMode,
+        splits: { [p1Name]: s1, [p2Name]: s2 },
+        splitValues,
         note: note.trim(),
       });
       onClose();
@@ -210,6 +440,54 @@ export const AddExpenditureModal: React.FC<AddExpenditureModalProps> = ({
   }
 
   const accentColor = selectedCatObj?.color || parentCatObj?.color || '#38BDF8';
+
+  // Live concise split summary label for header badge
+  const splitBadgeText = useMemo(() => {
+    if (splitMode === 'equal') return '50 / 50';
+    if (splitMode === 'percent') return `${pct1}% / ${100 - pct1}%`;
+    if (splitMode === 'shares') return `${shares1} : ${shares2}`;
+    if (splitMode === 'full') {
+      return fullAssignee === paidBy ? `Personal (${fullAssignee})` : `100% ${fullAssignee}`;
+    }
+    return numAmount > 0
+      ? `${formatCompactMoney(computedSplit.s1, symbol)} / ${formatCompactMoney(computedSplit.s2, symbol)}`
+      : 'Custom $';
+  }, [splitMode, pct1, shares1, shares2, fullAssignee, paidBy, numAmount, computedSplit, symbol]);
+
+  // Live Beem-style settlement impact preview
+  const settlementLine = useMemo(() => {
+    if (numAmount <= 0 || state.members.length < 2) return null;
+    if (!computedSplit.balanced) return null;
+    const otherName = paidBy === p1Name ? p2Name : p1Name;
+    const otherShare = paidBy === p1Name ? computedSplit.s2 : computedSplit.s1;
+
+    if (otherShare <= 0.005) {
+      return (
+        <span>
+          Personal expense for <strong className="text-white">{paidBy}</strong> ·{' '}
+          <span className="text-white/55">{symbol}0 owed</span>
+        </span>
+      );
+    }
+    if (Math.abs(otherShare - numAmount) <= 0.01) {
+      return (
+        <span>
+          <strong className="text-sky-300">
+            {otherName} owes {paidBy} {formatMoney(otherShare, symbol)}
+          </strong>{' '}
+          <span className="text-white/50">(100% covered)</span>
+        </span>
+      );
+    }
+    return (
+      <span>
+        <strong className="text-white">{paidBy}</strong> pays {formatMoney(numAmount, symbol)} ·{' '}
+        <strong className="text-sky-300">
+          {otherName} owes {formatMoney(otherShare, symbol)}
+        </strong>
+      </span>
+    );
+  }, [numAmount, state.members.length, computedSplit, paidBy, p1Name, p2Name, symbol]);
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-black text-white">
@@ -246,7 +524,7 @@ export const AddExpenditureModal: React.FC<AddExpenditureModalProps> = ({
           </div>
 
           <form id="expenditure-form" onSubmit={handleSubmit} className="mt-4 space-y-3">
-            {/* Amount Card */}
+            {/* 1. Amount Card */}
             <div className="rounded-[22px] bg-[#18181C] p-4">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-white/50">Amount</span>
@@ -260,7 +538,7 @@ export const AddExpenditureModal: React.FC<AddExpenditureModalProps> = ({
                     autoFocus={!editing}
                     placeholder="0.00"
                     value={amount}
-                    onChange={(e) => setAmount(e.target.value)}
+                    onChange={(e) => handleAmountChange(e.target.value)}
                     className="tabular-nums w-36 bg-transparent text-right text-[34px] leading-none font-bold text-white placeholder-white/25 outline-none"
                   />
                 </div>
@@ -272,7 +550,7 @@ export const AddExpenditureModal: React.FC<AddExpenditureModalProps> = ({
                   <button
                     key={preset}
                     type="button"
-                    onClick={() => setAmount(String(preset))}
+                    onClick={() => handleAmountChange(String(preset))}
                     className={`flex-1 rounded-full py-1.5 text-[11px] font-semibold transition ${
                       amount === String(preset)
                         ? 'bg-white text-black'
@@ -286,9 +564,384 @@ export const AddExpenditureModal: React.FC<AddExpenditureModalProps> = ({
               </div>
             </div>
 
-            {/* Smart Category & Subcategory Linker Card */}
+            {/* 2. Beem-Style Paid By & Flexible Split Card */}
+            <div className="rounded-[22px] bg-[#18181C] p-4 space-y-3.5">
+              {/* Paid By */}
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-white/55">Paid by</span>
+                <div className="flex gap-1.5">
+                  {state.members.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setPaidBy(m.name)}
+                      className={`flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
+                        paidBy === m.name
+                          ? 'bg-white text-black'
+                          : 'bg-[#26262C] text-white/75 hover:bg-[#33333C]'
+                      }`}
+                    >
+                      <span
+                        className="h-2 w-2 rounded-full"
+                        style={{ backgroundColor: m.accentColor }}
+                      />
+                      {m.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="h-px bg-white/6" />
+
+              {/* Split Header + Live Pill */}
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-white/70">Split how you like</span>
+                <span className="tabular-nums rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-bold text-sky-300">
+                  {splitBadgeText}
+                </span>
+              </div>
+
+              {/* 5 Beem Split Mode Tabs */}
+              <div
+                role="tablist"
+                aria-label="Split mode"
+                className="grid grid-cols-5 gap-1 rounded-full bg-black/50 p-1"
+              >
+                {(
+                  [
+                    ['equal', 'Equal'],
+                    ['amount', symbol],
+                    ['percent', '%'],
+                    ['shares', 'Shares'],
+                    ['full', '100%'],
+                  ] as [SplitMode, string][]
+                ).map(([mode, label]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    role="tab"
+                    aria-selected={splitMode === mode}
+                    onClick={() => handleSelectSplitMode(mode)}
+                    className={`rounded-full py-1.5 text-[11.5px] font-bold transition ${
+                      splitMode === mode
+                        ? 'bg-white text-black shadow-sm'
+                        : 'text-white/60 hover:text-white'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Dual-Color Live Visual Split Bar */}
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10 flex">
+                <div
+                  className="h-full transition-all duration-200"
+                  style={{ width: `${computedSplit.ratio1}%`, backgroundColor: p1Color }}
+                />
+                <div
+                  className="h-full transition-all duration-200"
+                  style={{ width: `${100 - computedSplit.ratio1}%`, backgroundColor: p2Color }}
+                />
+              </div>
+
+              {/* MODE 1: EQUAL (50/50) */}
+              {splitMode === 'equal' && (
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="rounded-2xl bg-black/40 px-3 py-2.5">
+                    <p className="flex items-center gap-1.5 text-[11px] text-white/55">
+                      <span className="h-2 w-2 rounded-full" style={{ backgroundColor: p1Color }} />
+                      {p1Name} · 50%
+                    </p>
+                    <p className="tabular-nums mt-1 text-base font-bold text-white">
+                      {formatMoney(computedSplit.s1, symbol)}
+                    </p>
+                  </div>
+                  <div className="rounded-2xl bg-black/40 px-3 py-2.5">
+                    <p className="flex items-center gap-1.5 text-[11px] text-white/55">
+                      <span className="h-2 w-2 rounded-full" style={{ backgroundColor: p2Color }} />
+                      {p2Name} · 50%
+                    </p>
+                    <p className="tabular-nums mt-1 text-base font-bold text-white">
+                      {formatMoney(computedSplit.s2, symbol)}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {/* MODE 2: EXACT DOLLAR AMOUNTS (BEEM CUSTOM $) */}
+              {splitMode === 'amount' && (
+                <div className="space-y-2.5">
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="rounded-2xl bg-black/45 px-3 py-2.5 ring-1 ring-white/8 focus-within:ring-sky-400">
+                      <label className="flex items-center gap-1.5 text-[11px] text-white/55">
+                        <span className="h-2 w-2 rounded-full" style={{ backgroundColor: p1Color }} />
+                        {p1Name} ({symbol})
+                      </label>
+                      <div className="mt-1 flex items-baseline">
+                        <span className="text-sm font-bold text-white/45">{symbol}</span>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          inputMode="decimal"
+                          aria-label={`${p1Name} dollar amount`}
+                          value={exact1}
+                          onChange={(e) => handleExact1Change(e.target.value)}
+                          placeholder="0.00"
+                          className="tabular-nums ml-1 w-full bg-transparent text-base font-bold text-white outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="rounded-2xl bg-black/45 px-3 py-2.5 ring-1 ring-white/8 focus-within:ring-purple-400">
+                      <label className="flex items-center gap-1.5 text-[11px] text-white/55">
+                        <span className="h-2 w-2 rounded-full" style={{ backgroundColor: p2Color }} />
+                        {p2Name} ({symbol})
+                      </label>
+                      <div className="mt-1 flex items-baseline">
+                        <span className="text-sm font-bold text-white/45">{symbol}</span>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          inputMode="decimal"
+                          aria-label={`${p2Name} dollar amount`}
+                          value={exact2}
+                          onChange={(e) => handleExact2Change(e.target.value)}
+                          placeholder="0.00"
+                          className="tabular-nums ml-1 w-full bg-transparent text-base font-bold text-white outline-none"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {numAmount > 0 && !computedSplit.balanced && (
+                    <div className="flex items-center justify-between rounded-xl bg-rose-500/15 px-3 py-2 text-[11px] text-rose-300">
+                      <span className="tabular-nums">
+                        {computedSplit.diff > 0
+                          ? `${formatMoney(computedSplit.diff, symbol)} left to assign`
+                          : `Over total by ${formatMoney(Math.abs(computedSplit.diff), symbol)}`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleAutoBalanceExact}
+                        className="rounded-full bg-white/15 px-2.5 py-0.5 font-bold text-white hover:bg-white/25"
+                      >
+                        Balance
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* MODE 3: CUSTOM PERCENTAGE + INTERACTIVE SLIDER */}
+              {splitMode === 'percent' && (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="rounded-2xl bg-black/45 px-3 py-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="flex items-center gap-1.5 text-[11px] text-white/55">
+                          <span className="h-2 w-2 rounded-full" style={{ backgroundColor: p1Color }} />
+                          {p1Name}
+                        </span>
+                        <div className="flex items-baseline">
+                          <input
+                            type="number"
+                            min="0"
+                            max="100"
+                            aria-label={`${p1Name} percentage`}
+                            value={pct1}
+                            onChange={(e) =>
+                              setPct1(Math.max(0, Math.min(100, Math.round(Number(e.target.value) || 0))))
+                            }
+                            className="tabular-nums w-11 bg-transparent text-right text-sm font-bold text-white outline-none"
+                          />
+                          <span className="text-xs text-white/50">%</span>
+                        </div>
+                      </div>
+                      <p className="tabular-nums mt-1 text-sm font-bold text-sky-300">
+                        {formatMoney(computedSplit.s1, symbol)}
+                      </p>
+                    </div>
+
+                    <div className="rounded-2xl bg-black/45 px-3 py-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="flex items-center gap-1.5 text-[11px] text-white/55">
+                          <span className="h-2 w-2 rounded-full" style={{ backgroundColor: p2Color }} />
+                          {p2Name}
+                        </span>
+                        <div className="flex items-baseline">
+                          <input
+                            type="number"
+                            min="0"
+                            max="100"
+                            aria-label={`${p2Name} percentage`}
+                            value={100 - pct1}
+                            onChange={(e) => {
+                              const p2Val = Math.max(0, Math.min(100, Math.round(Number(e.target.value) || 0)));
+                              setPct1(100 - p2Val);
+                            }}
+                            className="tabular-nums w-11 bg-transparent text-right text-sm font-bold text-white outline-none"
+                          />
+                          <span className="text-xs text-white/50">%</span>
+                        </div>
+                      </div>
+                      <p className="tabular-nums mt-1 text-sm font-bold text-purple-300">
+                        {formatMoney(computedSplit.s2, symbol)}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Interactive Beem Split Slider */}
+                  <input
+                    type="range"
+                    min="0"
+                    max="100"
+                    step="1"
+                    aria-label="Split percentage slider"
+                    value={pct1}
+                    onChange={(e) => setPct1(Number(e.target.value))}
+                    className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-white/15 accent-white"
+                  />
+
+                  {/* 1-Tap Quick Ratio Presets */}
+                  <div className="flex flex-wrap gap-1.5">
+                    {[
+                      { label: '50/50', val: 50 },
+                      { label: '60/40', val: 60 },
+                      { label: '70/30', val: 70 },
+                      { label: '80/20', val: 80 },
+                      ...(incomeP1Pct !== 50
+                        ? [{ label: `Income (${incomeP1Pct}/${100 - incomeP1Pct})`, val: incomeP1Pct }]
+                        : []),
+                    ].map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() => setPct1(preset.val)}
+                        className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+                          pct1 === preset.val
+                            ? 'bg-white text-black'
+                            : 'bg-[#26262D] text-white/70 hover:bg-[#32323B]'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* MODE 4: SHARES / PARTS (E.G. 2 : 1) */}
+              {splitMode === 'shares' && (
+                <div className="space-y-2">
+                  {[
+                    {
+                      name: p1Name,
+                      color: p1Color,
+                      count: shares1,
+                      setCount: setShares1,
+                      shareAmt: computedSplit.s1,
+                    },
+                    {
+                      name: p2Name,
+                      color: p2Color,
+                      count: shares2,
+                      setCount: setShares2,
+                      shareAmt: computedSplit.s2,
+                    },
+                  ].map((row) => (
+                    <div
+                      key={row.name}
+                      className="flex items-center justify-between rounded-2xl bg-black/45 px-3 py-2"
+                    >
+                      <div>
+                        <p className="flex items-center gap-1.5 text-xs font-semibold text-white">
+                          <span className="h-2 w-2 rounded-full" style={{ backgroundColor: row.color }} />
+                          {row.name}
+                        </p>
+                        <p className="tabular-nums mt-0.5 text-[11px] text-white/50">
+                          {formatMoney(row.shareAmt, symbol)}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          aria-label={`Decrease ${row.name} shares`}
+                          onClick={() => row.setCount(Math.max(0, row.count - 1))}
+                          className="flex h-7 w-7 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20"
+                        >
+                          <Minus size={13} />
+                        </button>
+                        <span className="tabular-nums w-6 text-center text-sm font-bold text-white">
+                          {row.count}
+                        </span>
+                        <button
+                          type="button"
+                          aria-label={`Increase ${row.name} shares`}
+                          onClick={() => row.setCount(Math.min(20, row.count + 1))}
+                          className="flex h-7 w-7 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20"
+                        >
+                          <Plus size={13} />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* MODE 5: 100% FULL TO ONE PERSON (PERSONAL OR PAID FOR PARTNER!) */}
+              {splitMode === 'full' && (
+                <div className="grid grid-cols-2 gap-2">
+                  {[
+                    { name: p1Name, color: p1Color },
+                    { name: p2Name, color: p2Color },
+                  ].map((person) => {
+                    const selected = fullAssignee === person.name;
+                    const isSelf = person.name === paidBy;
+                    return (
+                      <button
+                        key={person.name}
+                        type="button"
+                        onClick={() => setFullAssignee(person.name)}
+                        className={`rounded-2xl p-3 text-left transition ${
+                          selected
+                            ? 'bg-white text-black'
+                            : 'bg-black/45 text-white/80 hover:bg-black/60'
+                        }`}
+                      >
+                        <p className="flex items-center gap-1.5 text-xs font-bold">
+                          <span
+                            className="h-2 w-2 rounded-full"
+                            style={{ backgroundColor: person.color }}
+                          />
+                          100% {person.name}
+                        </p>
+                        <p
+                          className={`mt-1 text-[11px] ${
+                            selected ? 'text-black/65' : 'text-white/45'
+                          }`}
+                        >
+                          {isSelf ? 'Personal · no split' : `${person.name} owes full amount`}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Live Settlement Preview Line */}
+              {settlementLine && (
+                <div className="rounded-xl bg-black/45 px-3 py-2 text-[11.5px] text-white/70">
+                  {settlementLine}
+                </div>
+              )}
+            </div>
+
+            {/* 3. Smart Category & Subcategory Linker Card */}
             <div className="rounded-[22px] bg-[#18181C] p-4">
-              {/* Clean Grouped Breadcrumb (NO ugly dot-code badge!) */}
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2.5">
                   <div
@@ -312,7 +965,6 @@ export const AddExpenditureModal: React.FC<AddExpenditureModalProps> = ({
                 </div>
               </div>
 
-              {/* Instant Subcategory Search */}
               <div className="mt-3 flex items-center gap-2 rounded-full bg-[#24242A] px-3.5 py-2">
                 <Search size={14} className="text-white/50" />
                 <input
@@ -333,7 +985,6 @@ export const AddExpenditureModal: React.FC<AddExpenditureModalProps> = ({
                 )}
               </div>
 
-              {/* Inline Create Brand-New Subcategory if not found */}
               {catQuery.trim() && !exactSubExists && (
                 <div className="mt-2.5 flex items-center justify-between gap-2 rounded-2xl bg-blue-500/15 p-2.5 ring-1 ring-blue-500/30">
                   <div className="min-w-0 flex-1">
@@ -366,7 +1017,6 @@ export const AddExpenditureModal: React.FC<AddExpenditureModalProps> = ({
                 </div>
               )}
 
-              {/* Grouped Quick-Link Subcategories — NO nested scrollbox; whole sheet scrolls smoothly by finger! */}
               <div className="mt-3.5 space-y-3">
                 {mainCategories.map((m) => {
                   const children = filteredSubcategories.filter(
@@ -445,88 +1095,7 @@ export const AddExpenditureModal: React.FC<AddExpenditureModalProps> = ({
               </div>
             </div>
 
-            {/* Paid By & Shared/Personal Scope Card */}
-            <div className="rounded-[22px] bg-[#18181C] p-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-white/55">Paid by</span>
-                <div className="flex gap-1.5">
-                  {state.members.map((m) => (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => setPaidBy(m.name)}
-                      className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition ${
-                        paidBy === m.name
-                          ? 'bg-white text-black'
-                          : 'bg-[#26262C] text-white/75 hover:bg-[#33333C]'
-                      }`}
-                    >
-                      <span
-                        className="h-2 w-2 rounded-full"
-                        style={{ backgroundColor: m.accentColor }}
-                      />
-                      {m.name}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-white/55">Split</span>
-                <div className="flex gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setScope('Shared')}
-                    className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition ${
-                      scope === 'Shared'
-                        ? 'bg-sky-500 text-black'
-                        : 'bg-[#26262C] text-white/75 hover:bg-[#33333C]'
-                    }`}
-                  >
-                    <Users size={12} /> Shared ({state.settings.SplitRule})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setScope('Personal')}
-                    className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition ${
-                      scope === 'Personal'
-                        ? 'bg-white text-black'
-                        : 'bg-[#26262C] text-white/75 hover:bg-[#33333C]'
-                    }`}
-                  >
-                    <User size={12} /> Personal
-                  </button>
-                </div>
-              </div>
-
-              {numAmount > 0 && state.members.length >= 2 && (
-                <div className="rounded-xl bg-black/45 px-3 py-2 text-[11px] text-white/65">
-                  {scope === 'Shared' ? (
-                    (() => {
-                      const other =
-                        state.members.find((m) => m.name !== paidBy) || state.members[1];
-                      const otherShare = numAmount * (other?.splitWeight || 0.5);
-                      return (
-                        <span>
-                          <strong className="text-white">{paidBy}</strong> pays{' '}
-                          {formatMoney(numAmount, symbol)} ·{' '}
-                          <strong className="text-sky-300">
-                            {other.name}&apos;s share: {formatMoney(otherShare, symbol)}
-                          </strong>
-                        </span>
-                      );
-                    })()
-                  ) : (
-                    <span>
-                      Personal expenditure for <strong className="text-white">{paidBy}</strong>{' '}
-                      (not split with partner).
-                    </span>
-                  )}
-                </div>
-              )}
-            </div>
-
-            {/* Title, Date & Note Card */}
+            {/* 4. Title, Date & Note Card */}
             <div className="rounded-[22px] bg-[#18181C] p-4 space-y-2.5">
               <input
                 type="text"
@@ -565,7 +1134,7 @@ export const AddExpenditureModal: React.FC<AddExpenditureModalProps> = ({
         <button
           form="expenditure-form"
           type="submit"
-          disabled={submitting || numAmount <= 0}
+          disabled={submitting || numAmount <= 0 || !computedSplit.balanced}
           className="mt-4 flex w-full items-center justify-center gap-2 rounded-full bg-white py-4 text-[15px] font-bold text-black transition hover:bg-white/90 active:scale-[0.98] disabled:bg-white/25 disabled:text-white/50"
         >
           <Check size={17} strokeWidth={2.5} />

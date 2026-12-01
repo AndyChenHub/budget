@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { resolveCategoryLink } from './seedData.js';
+import { normalizeExpenditureSplit, resolveCategoryLink } from './seedData.js';
 import {
   getAppsScriptSource,
   getFullState,
@@ -173,20 +173,34 @@ app.post('/api/expenditures', async (req, res) => {
     const scope = body.scope === 'Personal' ? 'Personal' : 'Shared';
     const note = String(body.note || '').trim();
 
-    const item = {
-      id,
-      date,
-      title,
-      fullPath: resolved.fullPath,
-      mainCategory: resolved.mainCategory,
-      subcategory: resolved.subcategory,
-      amount,
-      paidBy,
-      scope,
-      note,
+    const item = normalizeExpenditureSplit(
+      {
+        id,
+        date,
+        title,
+        fullPath: resolved.fullPath,
+        mainCategory: resolved.mainCategory,
+        subcategory: resolved.subcategory,
+        amount,
+        paidBy,
+        scope,
+        splitMode: body.splitMode,
+        splits: body.splits,
+        splitValues: body.splitValues,
+        note,
+      },
+      current.members
+    );
+
+    const p1Name = current.members[0]?.name || 'Alex';
+    const p2Name = current.members[1]?.name || 'Sam';
+    const remotePayload = {
+      ...item,
+      person1Share: item.splits?.[p1Name] ?? 0,
+      person2Share: item.splits?.[p2Name] ?? 0,
     };
 
-    const state = await mutateState('addExpenditure', item, (store) => {
+    const state = await mutateState('addExpenditure', remotePayload, (store) => {
       store.expenditures.unshift(item);
     });
 
@@ -227,20 +241,34 @@ app.put('/api/expenditures/:id', async (req, res) => {
             subcategory: existing.subcategory,
           };
 
-    const updated = {
-      id: targetId,
-      date: body.date ?? existing.date,
-      title: String(body.title ?? existing.title).trim() || resolved.subcategory || resolved.mainCategory,
-      fullPath: resolved.fullPath,
-      mainCategory: resolved.mainCategory,
-      subcategory: resolved.subcategory,
-      amount,
-      paidBy: String(body.paidBy ?? existing.paidBy).trim(),
-      scope: (body.scope ?? existing.scope) === 'Personal' ? 'Personal' : 'Shared',
-      note: String(body.note ?? existing.note).trim(),
+    const updated = normalizeExpenditureSplit(
+      {
+        id: targetId,
+        date: body.date ?? existing.date,
+        title: String(body.title ?? existing.title).trim() || resolved.subcategory || resolved.mainCategory,
+        fullPath: resolved.fullPath,
+        mainCategory: resolved.mainCategory,
+        subcategory: resolved.subcategory,
+        amount,
+        paidBy: String(body.paidBy ?? existing.paidBy).trim(),
+        scope: (body.scope ?? existing.scope) === 'Personal' ? 'Personal' : 'Shared',
+        splitMode: body.splitMode ?? existing.splitMode,
+        splits: body.splits !== undefined ? body.splits : existing.splits,
+        splitValues: body.splitValues !== undefined ? body.splitValues : existing.splitValues,
+        note: String(body.note ?? existing.note).trim(),
+      },
+      current.members
+    );
+
+    const p1Name = current.members[0]?.name || 'Alex';
+    const p2Name = current.members[1]?.name || 'Sam';
+    const remotePayload = {
+      ...updated,
+      person1Share: updated.splits?.[p1Name] ?? 0,
+      person2Share: updated.splits?.[p2Name] ?? 0,
     };
 
-    const state = await mutateState('updateExpenditure', updated, (store) => {
+    const state = await mutateState('updateExpenditure', remotePayload, (store) => {
       const idx = store.expenditures.findIndex((e) => e.id === targetId);
       if (idx !== -1) store.expenditures[idx] = updated;
     });
@@ -446,6 +474,14 @@ app.put('/api/members/:id', async (req, res) => {
           m.initials = nextName.slice(0, 2).toUpperCase();
           store.expenditures.forEach((e) => {
             if (e.paidBy === oldName) e.paidBy = nextName;
+            if (e.splits && oldName in e.splits) {
+              e.splits[nextName] = e.splits[oldName];
+              delete e.splits[oldName];
+            }
+            if (e.splitValues && oldName in e.splitValues) {
+              e.splitValues[nextName] = e.splitValues[oldName];
+              delete e.splitValues[oldName];
+            }
           });
           store.settings.HouseholdName = store.members.map((x) => x.name).join(' & ');
         }

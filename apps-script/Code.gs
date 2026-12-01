@@ -84,8 +84,11 @@ function handleAddExpenditure(body) {
   var paidBy = String(body.paidBy || 'Alex').trim();
   var scope = body.scope === 'Personal' ? 'Personal' : 'Shared';
   var note = String(body.note || '').trim();
+  var splitMode = String(body.splitMode || (scope === 'Personal' ? 'full' : 'equal')).trim();
+  var p1Share = body.person1Share !== undefined ? Number(body.person1Share) : (scope === 'Personal' ? amount : Math.round(amount * 50) / 100);
+  var p2Share = body.person2Share !== undefined ? Number(body.person2Share) : Math.round((amount - p1Share) * 100) / 100;
 
-  sheet.appendRow([id, dateStr, title, fullPath, mainCategory, subcategory, amount, paidBy, scope, note]);
+  sheet.appendRow([id, dateStr, title, fullPath, mainCategory, subcategory, amount, paidBy, scope, note, splitMode, p1Share, p2Share]);
 }
 
 function handleUpdateExpenditure(body) {
@@ -100,16 +103,24 @@ function handleUpdateExpenditure(body) {
       var mainCategory = body.mainCategory !== undefined ? String(body.mainCategory).trim() : String(values[r][4]);
       var subcategory = body.subcategory !== undefined ? String(body.subcategory).trim() : String(values[r][5]);
       var fullPath = subcategory ? (mainCategory + '.' + subcategory) : mainCategory;
-      sheet.getRange(row, 2, 1, 9).setValues([[
+      var nextAmount = body.amount !== undefined ? Math.abs(Number(body.amount)) : Number(values[r][6]);
+      var nextScope = body.scope !== undefined ? (body.scope === 'Personal' ? 'Personal' : 'Shared') : values[r][8];
+      var nextSplitMode = body.splitMode !== undefined ? String(body.splitMode).trim() : String(values[r][10] || (nextScope === 'Personal' ? 'full' : 'equal'));
+      var nextP1 = body.person1Share !== undefined ? Number(body.person1Share) : Number(values[r][11] || 0);
+      var nextP2 = body.person2Share !== undefined ? Number(body.person2Share) : Number(values[r][12] || 0);
+      sheet.getRange(row, 2, 1, 12).setValues([[
         body.date !== undefined ? body.date : values[r][1],
         body.title !== undefined ? String(body.title).trim() : values[r][2],
         fullPath,
         mainCategory,
         subcategory,
-        body.amount !== undefined ? Math.abs(Number(body.amount)) : Number(values[r][6]),
+        nextAmount,
         body.paidBy !== undefined ? String(body.paidBy).trim() : values[r][7],
-        body.scope !== undefined ? (body.scope === 'Personal' ? 'Personal' : 'Shared') : values[r][8],
-        body.note !== undefined ? String(body.note).trim() : values[r][9]
+        nextScope,
+        body.note !== undefined ? String(body.note).trim() : values[r][9],
+        nextSplitMode,
+        nextP1,
+        nextP2
       ]]);
       return;
     }
@@ -380,6 +391,9 @@ function buildFullPayload() {
     }
   }
 
+  var p1Name = members.length > 0 ? members[0].name : 'Alex';
+  var p2Name = members.length > 1 ? members[1].name : 'Sam';
+
   var expenditures = [];
   if (expSheet) {
     var eRows = expSheet.getDataRange().getValues();
@@ -387,6 +401,15 @@ function buildFullPayload() {
       if (!eRows[e][0] || !eRows[e][2]) continue;
       var rawDate = eRows[e][1];
       var dateStr = rawDate instanceof Date ? formatIsoDate(rawDate) : String(rawDate || '');
+      var amt = Number(eRows[e][6] || 0);
+      var sc = String(eRows[e][8] || 'Shared');
+      var sMode = String(eRows[e][10] || (sc === 'Personal' ? 'full' : 'equal'));
+      var hasCustomCols = eRows[e].length >= 13 && eRows[e][11] !== '' && eRows[e][11] !== null && eRows[e][11] !== undefined;
+      var splitsObj = {};
+      if (hasCustomCols) {
+        splitsObj[p1Name] = Number(eRows[e][11] || 0);
+        splitsObj[p2Name] = Number(eRows[e][12] || 0);
+      }
       expenditures.push({
         id: String(eRows[e][0]),
         date: dateStr,
@@ -394,9 +417,11 @@ function buildFullPayload() {
         fullPath: String(eRows[e][3]),
         mainCategory: String(eRows[e][4]),
         subcategory: String(eRows[e][5] || ''),
-        amount: Number(eRows[e][6] || 0),
-        paidBy: String(eRows[e][7] || 'Alex'),
-        scope: String(eRows[e][8] || 'Shared'),
+        amount: amt,
+        paidBy: String(eRows[e][7] || p1Name),
+        scope: sc,
+        splitMode: sMode,
+        splits: hasCustomCols ? splitsObj : undefined,
         note: String(eRows[e][9] || '')
       });
     }

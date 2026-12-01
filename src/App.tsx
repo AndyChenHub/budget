@@ -10,7 +10,7 @@ import {
   RefreshCw,
   Users,
 } from 'lucide-react';
-import type { ActiveTab, AppState, Expenditure, Perspective, PresenceClient } from './types';
+import type { ActiveTab, AppState, Expenditure, Perspective, PresenceClient, SplitMode } from './types';
 import {
   connectSheetsWebApp,
   createCategory,
@@ -164,6 +164,9 @@ export function App() {
     date: string;
     paidBy: string;
     scope: 'Shared' | 'Personal';
+    splitMode: SplitMode;
+    splits: Record<string, number>;
+    splitValues?: Record<string, number>;
     note: string;
   }) {
     const next = payload.id
@@ -305,6 +308,7 @@ export function App() {
                 setLimitModal({ targetId, title, currentLimit, spent })
               }
               onChangeSplitRule={(rule) => handleUpdateSettings({ SplitRule: rule })}
+              onUpdateSettings={handleUpdateSettings}
               onUpdateMember={handleUpdateMember}
               onGoCategories={() => setActiveTab('categories')}
             />
@@ -448,7 +452,7 @@ export function App() {
             <div className="flex items-center justify-between text-xs">
               <span className="flex items-center gap-1.5 font-semibold text-white/80">
                 <Users size={13} className="text-sky-400" />
-                Settlement ({state.settings.SplitRule})
+                Split balance
               </span>
               <span className="font-bold text-sky-300">{state.summary.settlementText}</span>
             </div>

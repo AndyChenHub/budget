@@ -16,6 +16,7 @@ import {
   renderCategoryIcon,
   splitMoneyParts,
 } from '../utils/format';
+import { formatSplitLabel } from '../utils/sheetEngine';
 
 interface HomeScreenProps {
   state: AppState;
@@ -66,17 +67,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     const period = formatPeriodLabel(state.settings.ActiveMonthStart);
     if (perspective !== 'all') {
       const m = state.members.find((x) => x.name === perspective);
-      const trueCost = m ? m.personalSpend + m.fairShare : 0;
+      const trueCost = m ? m.trueShare ?? m.personalSpend + m.fairShare : 0;
       const slides = [
         {
-          label: `${perspective} · Spent (${period})`,
+          label: `${perspective} · Paid (${period})`,
           amount: m?.totalPaid ?? 0,
-          pill: `Shared ${formatCompactMoney(m?.sharedPaid ?? 0, symbol)} · Own ${formatCompactMoney(m?.personalSpend ?? 0, symbol)}`,
+          pill: `Your share ${formatCompactMoney(trueCost, symbol)} · Own ${formatCompactMoney(m?.personalSpend ?? 0, symbol)}`,
         },
         {
-          label: `${perspective} · Fair share + Own`,
+          label: `${perspective} · Your share (${period})`,
           amount: trueCost,
-          pill: `${m ? Math.round(m.splitWeight * 100) : 50}% split`,
+          pill: `Shared ${formatCompactMoney(m?.fairShare ?? 0, symbol)} · Own ${formatCompactMoney(m?.personalSpend ?? 0, symbol)}`,
         },
       ];
       return slides[heroSlide];
@@ -297,7 +298,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
             <div className="flex items-center gap-1 text-right">
               <div>
-                <p className="text-[10px] text-white/45">{state.settings.SplitRule}</p>
+                <p className="text-[10px] text-white/45">Split balance</p>
                 <p className="text-xs font-semibold text-sky-300">
                   {state.summary.settlementText}
                 </p>
@@ -344,9 +345,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       </div>
                     </div>
 
-                    <p className="tabular-nums ml-3 shrink-0 text-[14.5px] font-semibold text-white">
-                      -{formatMoney(exp.amount, symbol)}
-                    </p>
+                    <div className="ml-3 shrink-0 text-right">
+                      <p className="tabular-nums text-[14.5px] font-semibold text-white">
+                        -{formatMoney(exp.amount, symbol)}
+                      </p>
+                      <p className="tabular-nums text-[10.5px] text-white/45">
+                        {formatSplitLabel(exp, state.members, symbol)}
+                      </p>
+                    </div>
                   </button>
                 );
               })}
